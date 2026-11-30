@@ -291,6 +291,7 @@ This adapter is available at: [https://github.com/TA2k/ioBroker.bmw](https://git
 - (HombachC) retry vehicle discovery and always schedule periodic telematic updates when the vehicle lookup fails at startup (e.g. DNS not ready after a host reboot); network errors without a server response no longer count against the daily API quota
 - (HombachC) updated @iobroker/testing to 6.3.4
 - (HombachC) updated dependencies
+- (HombachC) add @iobroker/types as a direct devDependency
 
 ### 5.0.6 (2026-11-18)
 
