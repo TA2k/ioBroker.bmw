@@ -17,6 +17,9 @@ const CONTAINERS_URL = 'https://api-cardata.bmwgroup.com/customers/containers';
 const GEOCODE_DEBOUNCE_MS = 30 * 1000;
 const REFRESH_INTERVAL_MS = 56 * 60 * 1000;
 const FULL_DESCRIPTOR_COUNT = 287;
+// Placeholder MQTT credentials used by the mocked client (not real secrets).
+const MOCK_MQTT_ID_TOKEN = 'mock-id';
+const OLD_MQTT_ID_TOKEN = 'old-id';
 const STREAMING_DESCRIPTOR_COUNT = 245;
 const REDUCED_DESCRIPTOR_COUNT = 78;
 
@@ -312,7 +315,7 @@ describe('Session token refresh', () => {
       id_token: 'old-id',
       gcid: 'test-gcid',
     };
-    f.adapter.mqtt = { options: { password: 'old-id' } };
+    f.adapter.mqtt = { options: { password: OLD_MQTT_ID_TOKEN } };
     f.adapter.requestClient = async request => {
       f.requests.push(request);
       expect(tokenRequest(request)).to.equal(true);
@@ -479,7 +482,7 @@ describe('Session token refresh', () => {
     const client = Object.assign(new EventEmitter(), {
       connected: true,
       disconnecting: false,
-      options: { password: 'mock-id' },
+      options: { password: MOCK_MQTT_ID_TOKEN },
       subscribe() {},
     });
     let refreshed = false;
