@@ -288,6 +288,7 @@ This adapter is available at: [https://github.com/TA2k/ioBroker.bmw](https://git
 
 ### **WORK IN PROGRESS**
 
+- (HombachC) enable automated npm releases via GitHub Actions with npm trusted publishing (provenance) and GitHub releases; align npm scripts (`test` incl. integration, `make`)
 - (HombachC) add unit tests for token refresh, reverse-geocode debounce, telematic container fallback and charging history paging
 - (HombachC) retry vehicle discovery and always schedule periodic telematic updates when the vehicle lookup fails at startup (e.g. DNS not ready after a host reboot); network errors without a server response no longer count against the daily API quota
 - (HombachC) updated @iobroker/testing to 6.3.4

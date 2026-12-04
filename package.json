@@ -57,12 +57,13 @@
     "test:js": "mocha --config test/mocharc.custom.json \"{!(node_modules|test)/**/*.test.js,*.test.js,test/**/test!(PackageFiles|Startup).js}\"",
     "test:package": "mocha test/package --exit",
     "test:integration": "mocha test/integration --exit",
-    "test": "npm run test:js && npm run test:package",
+    "test": "npm run test:js && npm run test:package && npm run test:integration",
     "check": "tsc --noEmit -p tsconfig.check.json",
     "lint": "eslint -c eslint.config.mjs .",
     "lintdebug": "eslint --debug -c eslint.config.mjs . | more",
     "translate": "translate-adapter",
-    "release": "release-script --all"
+    "release": "release-script --all",
+    "make": "npm run lint && npm run check && npm run test"
   },
   "bugs": {
     "url": "https://github.com/TA2k/ioBroker.bmw/issues"
