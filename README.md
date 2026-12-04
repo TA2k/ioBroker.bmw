@@ -285,8 +285,7 @@ This adapter is available at: [https://github.com/TA2k/ioBroker.bmw](https://git
   Placeholder for the next version (at the beginning of the line):
   ### **WORK IN PROGRESS**
 -->
-
-### **WORK IN PROGRESS**
+### 5.0.7 (2026-12-04)
 
 - (HombachC) enable automated npm releases via GitHub Actions with npm trusted publishing (provenance) and GitHub releases; align npm scripts (`test` incl. integration, `make`)
 - (HombachC) add unit tests for token refresh, reverse-geocode debounce, telematic container fallback and charging history paging
@@ -329,19 +328,6 @@ This adapter is available at: [https://github.com/TA2k/ioBroker.bmw](https://git
 - (TA2k) expanded the reduced/fallback container to a curated 75-key set covering EV charging/HV battery, range/mileage/fuel, location, doors, windows, tyres, service and status for both EV and combustion vehicles
 - (TA2k) log the active container's state, version and name for diagnostics
 - (TA2k) auto-upgrade an outdated reduced container via a version marker in the container purpose, while never deleting a working full container
-
-### 5.0.1 (2026-08-10)
-
-- (TA2k) fixed CU-103 "token-scope is not CarData" by requesting the cardata:api:read scope explicitly in the device code flow
-- (TA2k) fixed MQTT streaming: use the token gcid as username and topic prefix (matching BMW's broker ACL), fixing the "Unspecified error" subscribe failure
-- (TA2k) fixed container cleanup deleting with an undefined containerId (CU-121)
-- (TA2k) removed the CarData Streaming Username setting - the gcid is now taken automatically from the token
-- (TA2k) added an option to create a reduced telematic container (workaround for CU-403 on container creation)
-- (HombachC) updated adapter-core
-- (HombachC) fixed adapterchecker errors: downgraded @types/node to ^22, added Sentry notice to README, added @iobroker/adapter-dev
-- (HombachC) replaced native setInterval/setTimeout with adapter-managed equivalents in main.js
-- (HombachC) moved all jsonConfig.json inline translations to i18n files
-- (HombachC) updated dependencies
 
 ### Old Changes see [CHANGELOG OLD](CHANGELOG_OLD.md)
 

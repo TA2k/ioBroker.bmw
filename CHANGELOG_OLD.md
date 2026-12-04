@@ -140,6 +140,19 @@ This adapter integrates BMW vehicles into ioBroker using the new BMW CarData API
 ### 2.0.0
 
 - (TA2k) initial release
+## 5.0.1 (2026-08-10)
+
+- (TA2k) fixed CU-103 "token-scope is not CarData" by requesting the cardata:api:read scope explicitly in the device code flow
+- (TA2k) fixed MQTT streaming: use the token gcid as username and topic prefix (matching BMW's broker ACL), fixing the "Unspecified error" subscribe failure
+- (TA2k) fixed container cleanup deleting with an undefined containerId (CU-121)
+- (TA2k) removed the CarData Streaming Username setting - the gcid is now taken automatically from the token
+- (TA2k) added an option to create a reduced telematic container (workaround for CU-403 on container creation)
+- (HombachC) updated adapter-core
+- (HombachC) fixed adapterchecker errors: downgraded @types/node to ^22, added Sentry notice to README, added @iobroker/adapter-dev
+- (HombachC) replaced native setInterval/setTimeout with adapter-managed equivalents in main.js
+- (HombachC) moved all jsonConfig.json inline translations to i18n files
+- (HombachC) updated dependencies
+
 ## 5.0.0 (2026-05-17)
 
 - (copilot) BREAKING: Adapter requires node.js >= 22 now
