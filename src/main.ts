@@ -1,20 +1,49 @@
-'use strict';
-
-// checkJs relies on @type/@property JSDoc; @iobroker/eslint-config flags those tags as redundant.
-/* eslint-disable jsdoc/check-tag-names */
-
 // The adapter-core module gives you access to the core ioBroker functions you need to create an adapter
-const utils = require('@iobroker/adapter-core');
-const axios = require('axios');
+import * as utils from '@iobroker/adapter-core';
+import axios, { type AxiosInstance, type AxiosRequestConfig, type AxiosResponse } from 'axios';
 
-const crypto = require('node:crypto');
-const qs = require('qs');
-const Json2iob = require('json2iob');
-const axiosRetry = require('axios-retry').default;
-const fs = require('node:fs');
-const path = require('node:path');
-const { BMW_AUX_KEYS, BMW_SOC_KEYS, AbrpTelemetryService, normalizeVehicleTokens, normalizeVin, recoverDoubleEncryptedVehicleTokens } = require('./lib/abrp');
-const mqtt = require('mqtt');
+import * as crypto from 'node:crypto';
+import * as qs from 'qs';
+import Json2iob from 'json2iob';
+import axiosRetry from 'axios-retry';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import * as mqtt from 'mqtt';
+import {
+  BMW_AUX_KEYS,
+  BMW_SOC_KEYS,
+  AbrpTelemetryService,
+  normalizeVehicleTokens,
+  normalizeVin,
+  recoverDoubleEncryptedVehicleTokens,
+  type AbrpStatusEvent,
+} from './lib/abrp';
+import type {
+  BmwContainer,
+  BmwSession,
+  ChargingHistoryParams,
+  DescriptionMap,
+  LastPositionMap,
+  ReverseGeocodeTimerMap,
+  StatesMap,
+  StoredTelematicMap,
+  TelematicCatalogueItem,
+  TelematicDataMap,
+  TelematicFetchError,
+  BasicDataResponse,
+  ChargingHistoryResponse,
+  ContainerCreateResponse,
+  ContainerListResponse,
+  DeviceCodeResponse,
+  NominatimReverseResponse,
+  StreamMessage,
+  TelematicContainerResponse,
+  VehicleMapping,
+} from './lib/types';
+import { asRequestError, errorMessage } from './lib/errors';
+
+/** Path of the BMW telematic catalogue; it ships in the package root, next to build/ and src/. */
+const TELEMATIC_JSON_PATH = path.join(__dirname, '..', 'telematic.json');
 
 // BMW CarData API quota limit (calls per 24 hours)
 const API_QUOTA_LIMIT = 50;
@@ -131,10 +160,53 @@ const REDUCED_TELEMATIC_KEYS = [
 ];
 
 class Bmw extends utils.Adapter {
+  // BMW CarData API endpoints
+  carDataApiBase = 'https://api-cardata.bmwgroup.com';
+  authApiBase = 'https://customer.bmwgroup.com/gcdm/oauth';
+
+  // Core properties
+  updateInterval: ioBroker.Interval | undefined;
+  refreshTokenInterval: ioBroker.Interval | undefined;
+  discoveryRetryTimeout: ioBroker.Timeout | null | undefined = null;
+  discoverySucceeded = false;
+  discoveryInProgress = false;
+  vinArray: string[] = [];
+  session: BmwSession = {};
+  json2iob: Json2iob;
+
+  // MQTT client
+  mqtt: mqtt.MqttClient | null = null;
+
+  // Optional ABRP live telemetry service
+  abrp: AbrpTelemetryService | null = null;
+  abrpConnectedVins = new Set<string>();
+
+  // API quota tracking
+  apiCalls: number[] = [];
+  carDataQuotaBlockedUntil = 0;
+
+  // Container ID for telematic data
+  containerId: string | null = null;
+
+  // Flag to track initial login (not adapter restart)
+  initialLogin = false;
+
+  // Position tracking for reverse geocoding debounce
+  lastPosition: LastPositionMap = {};
+  reverseGeocodeTimers: ReverseGeocodeTimerMap = {};
+
+  // Initialize descriptions and states from telematic.json
+  description: DescriptionMap = {};
+  states: StatesMap = {};
+
+  telematicFetchError: TelematicFetchError | null | undefined;
+
+  requestClient: AxiosInstance;
+
   /**
-   * @param {Partial<utils.AdapterOptions>} [options] - Optional adapter configuration options.
+   * @param [options] - Optional adapter configuration options.
    */
-  constructor(options) {
+  public constructor(options?: Partial<utils.AdapterOptions>) {
     super({
       ...options,
       name: 'bmw',
@@ -143,70 +215,8 @@ class Bmw extends utils.Adapter {
     this.on('stateChange', this.onStateChange.bind(this));
     this.on('unload', this.onUnload.bind(this));
 
-    // BMW CarData API endpoints
-    /** @type {string} */
-    this.carDataApiBase = 'https://api-cardata.bmwgroup.com';
-    /** @type {string} */
-    this.authApiBase = 'https://customer.bmwgroup.com/gcdm/oauth';
-
-    // Core properties
-    /** @type {ioBroker.Interval | undefined} */
-    this.updateInterval;
-    /** @type {ioBroker.Interval | undefined} */
-    this.refreshTokenInterval;
-    /** @type {ioBroker.Timeout | null | undefined} */
-    this.discoveryRetryTimeout = null;
-    /** @type {boolean} */
-    this.discoverySucceeded = false;
-    /** @type {boolean} */
-    this.discoveryInProgress = false;
-    /** @type {string[]} */
-    this.vinArray = [];
-    /** @type {import('./lib/types').BmwSession} */
-    this.session = {};
-    /** @type {import('json2iob')} */
     this.json2iob = new Json2iob(this);
 
-    // MQTT client
-    /** @type {import('mqtt').MqttClient | null} */
-    this.mqtt = null;
-
-    // Optional ABRP live telemetry service
-    /** @type {import('./lib/abrp').AbrpTelemetryService | null} */
-    this.abrp = null;
-    /** @type {Set<string>} */
-    this.abrpConnectedVins = new Set();
-
-    // API quota tracking
-    /** @type {number[]} */
-    this.apiCalls = [];
-    /** @type {number} */
-    this.carDataQuotaBlockedUntil = 0;
-
-    // Container ID for telematic data
-    /** @type {string | null} */
-    this.containerId = null;
-
-    // Flag to track initial login (not adapter restart)
-    /** @type {boolean} */
-    this.initialLogin = false;
-
-    // Position tracking for reverse geocoding debounce
-    /** @type {import('./lib/types').LastPositionMap} */
-    this.lastPosition = {};
-    /** @type {import('./lib/types').ReverseGeocodeTimerMap} */
-    this.reverseGeocodeTimers = {};
-
-    // Initialize descriptions and states from telematic.json
-    /** @type {import('./lib/types').DescriptionMap} */
-    this.description = {};
-    /** @type {import('./lib/types').StatesMap} */
-    this.states = {};
-
-    /** @type {import('./lib/types').TelematicFetchError | null | undefined} */
-    this.telematicFetchError;
-
-    /** @type {import('axios').AxiosInstance} */
     this.requestClient = axios.create({
       withCredentials: true,
     });
@@ -221,7 +231,7 @@ class Bmw extends utils.Adapter {
   /**
    * Is called when databases are connected and adapter received configuration.
    */
-  async onReady() {
+  async onReady(): Promise<void> {
     this.discoverySucceeded = false;
     this.discoveryInProgress = false;
     if (this.discoveryRetryTimeout) {
@@ -229,8 +239,8 @@ class Bmw extends utils.Adapter {
       this.discoveryRetryTimeout = null;
     }
 
-    this.setState('info.connection', false, true);
-    this.setState('info.mqttConnected', false, true);
+    void this.setState('info.connection', false, true);
+    void this.setState('info.mqttConnected', false, true);
 
     await this.initializeAbrp();
 
@@ -254,10 +264,10 @@ class Bmw extends utils.Adapter {
     const apiCallsHistoryState = await this.getStateAsync('info.apiCallsHistory');
     if (apiCallsHistoryState?.val && typeof apiCallsHistoryState.val === 'string') {
       try {
-        this.apiCalls = JSON.parse(apiCallsHistoryState.val);
+        this.apiCalls = JSON.parse(apiCallsHistoryState.val) as number[];
         this.log.debug(`Restored ${this.apiCalls.length} API call timestamps from history`);
       } catch (error) {
-        this.log.error(`Failed to parse API calls history: ${error.message}`);
+        this.log.error(`Failed to parse API calls history: ${errorMessage(error)}`);
         this.log.warn('Failed to parse API calls history, starting fresh');
         this.apiCalls = [];
       }
@@ -282,13 +292,13 @@ class Bmw extends utils.Adapter {
     const sessionState = await this.getStateAsync('cardataauth.session');
     if (sessionState?.val && typeof sessionState.val === 'string') {
       try {
-        this.session = JSON.parse(sessionState.val);
+        this.session = JSON.parse(sessionState.val) as BmwSession;
         this.log.info('Found stored BMW CarData session');
 
         // Try to refresh tokens
         await this.refreshToken();
       } catch (error) {
-        this.log.warn(`Failed to parse stored session, starting new login ${error.message}`);
+        this.log.warn(`Failed to parse stored session, starting new login ${errorMessage(error)}`);
         await this.login();
       }
     } else {
@@ -359,7 +369,7 @@ class Bmw extends utils.Adapter {
   /**
    * Schedule a single early retry for vehicle discovery after startup discovery failed.
    */
-  scheduleDiscoveryRetry() {
+  scheduleDiscoveryRetry(): void {
     if (this.discoveryRetryTimeout || this.discoverySucceeded) {
       return;
     }
@@ -381,9 +391,9 @@ class Bmw extends utils.Adapter {
   /**
    * Retry BMW CarData vehicle discovery without repeating first-start cleanup.
    *
-   * @returns {Promise<boolean>} True if vehicle discovery succeeded.
+   * @returns True if vehicle discovery succeeded.
    */
-  async retryVehicleDiscovery() {
+  async retryVehicleDiscovery(): Promise<boolean> {
     if (this.discoverySucceeded || this.discoveryInProgress) {
       return this.discoverySucceeded;
     }
@@ -407,7 +417,7 @@ class Bmw extends utils.Adapter {
   /**
    * Execute one periodic telematic update cycle, retrying discovery first if needed.
    */
-  async runPeriodicTelematicUpdate() {
+  async runPeriodicTelematicUpdate(): Promise<void> {
     // Update quota states (expired calls removed automatically)
     this.updateQuotaStates();
 
@@ -458,13 +468,13 @@ class Bmw extends utils.Adapter {
           this.log.warn(`No telematic data retrieved for ${vin} during periodic update`);
         }
       } catch (error) {
-        this.log.error(`Periodic telematic data fetch failed for ${vin}: ${error.message}`);
+        this.log.error(`Periodic telematic data fetch failed for ${vin}: ${errorMessage(error)}`);
       }
     }
   }
 
   /** Initialize the optional ABRP telemetry service without affecting BMW startup. */
-  async initializeAbrp() {
+  async initializeAbrp(): Promise<void> {
     const enabled = this.config.abrpEnabled === true;
     const apiKey = typeof this.config.abrpApiKey === 'string' ? this.config.abrpApiKey.trim() : '';
     const recovery = recoverDoubleEncryptedVehicleTokens(this.config.abrpVehicles, value => this.decrypt(value));
@@ -476,7 +486,7 @@ class Bmw extends utils.Adapter {
       apiKey,
       vehicles: abrpVehicles,
       setTimeoutFn: (callback, delay) => this.setTimeout(callback, delay),
-      clearTimeoutFn: timer => this.clearTimeout(timer),
+      clearTimeoutFn: timer => this.clearTimeout(timer as ioBroker.Timeout | undefined),
       onStatus: (vin, event) => this.updateAbrpStatus(vin, event),
       onRequestDebug: message => this.log.debug(message),
     });
@@ -510,11 +520,11 @@ class Bmw extends utils.Adapter {
   /**
    * Store BMW telematic data and offer the same raw payload to ABRP.
    *
-   * @param {string} vin - Vehicle VIN.
-   * @param {object} data - Raw BMW telematic data.
-   * @param {object} [parseOptions] - Additional json2iob options.
+   * @param vin - Vehicle VIN.
+   * @param data - Raw BMW telematic data.
+   * @param [parseOptions] - Additional json2iob options.
    */
-  async processTelematicData(vin, data, parseOptions = {}) {
+  async processTelematicData(vin: string, data: object, parseOptions: object = {}): Promise<void> {
     await this.json2iob.parse(`${vin}.stream`, data, {
       descriptions: this.description,
       states: this.states,
@@ -527,19 +537,18 @@ class Bmw extends utils.Adapter {
     try {
       this.abrp?.handleTelemetry(vin, data);
     } catch (error) {
-      this.log.warn(`ABRP telemetry processing failed for ${vin}: ${error.message}`);
+      this.log.warn(`ABRP telemetry processing failed for ${vin}: ${errorMessage(error)}`);
     }
   }
 
   /** Queue one last-known SoC per configured vehicle after an adapter restart. */
-  async seedAbrpFromStoredStates() {
+  async seedAbrpFromStoredStates(): Promise<void> {
     if (!this.abrp) {
       return;
     }
 
     for (const vin of this.abrp.getConfiguredVins()) {
-      /** @type {import('./lib/types').StoredTelematicMap} */
-      const data = {};
+      const data: StoredTelematicMap = {};
       for (const key of [...BMW_SOC_KEYS, ...BMW_AUX_KEYS]) {
         const base = `${vin}.stream.${key}`;
         const [valueState, timestampState] = await Promise.all([this.getStateAsync(`${base}.value`), this.getStateAsync(`${base}.timestamp`)]);
@@ -554,7 +563,7 @@ class Bmw extends utils.Adapter {
           this.log.info(`Queued last-known SoC for ABRP startup initialization (${vin})`);
         }
       } catch (error) {
-        this.log.warn(`ABRP startup initialization failed for ${vin}: ${error.message}`);
+        this.log.warn(`ABRP startup initialization failed for ${vin}: ${errorMessage(error)}`);
       }
     }
   }
@@ -562,9 +571,9 @@ class Bmw extends utils.Adapter {
   /**
    * Create ABRP status and manual-send states for a configured VIN.
    *
-   * @param {string} vin - Vehicle VIN.
+   * @param vin - Vehicle VIN.
    */
-  async createAbrpStates(vin) {
+  async createAbrpStates(vin: string): Promise<void> {
     if (!this.abrp?.hasVehicle(vin)) {
       return;
     }
@@ -591,14 +600,14 @@ class Bmw extends utils.Adapter {
     ];
 
     for (const state of states) {
-      const common = /** @type {ioBroker.StateCommon} */ ({
+      const common = {
         name: state.name,
         type: state.type,
         role: state.role,
         read: state.read,
         write: state.write,
         def: state.def,
-      });
+      } as ioBroker.StateCommon;
       if (state.unit) {
         common.unit = state.unit;
       }
@@ -610,10 +619,10 @@ class Bmw extends utils.Adapter {
   /**
    * Reflect sanitized ABRP delivery status in ioBroker states.
    *
-   * @param {string} vin - Vehicle VIN.
-   * @param {{type?: string, telemetry?: {soc: number}, message?: string}} event - Delivery event.
+   * @param vin - Vehicle VIN.
+   * @param event - Delivery event.
    */
-  async updateAbrpStatus(vin, event) {
+  async updateAbrpStatus(vin: string, event: AbrpStatusEvent): Promise<void> {
     if (!this.abrp?.hasVehicle(vin)) {
       return;
     }
@@ -650,7 +659,7 @@ class Bmw extends utils.Adapter {
     }
   }
 
-  async login() {
+  async login(): Promise<boolean> {
     if (!this.config.clientId) {
       this.log.error(`BMW CarData Client ID not configured! Please set up in adapter settings.`);
       return false;
@@ -681,7 +690,7 @@ class Bmw extends utils.Adapter {
       };
       this.log.debug(`Device code request data: ${JSON.stringify(requestData)}`);
 
-      const deviceResponse = await this.requestClient({
+      const deviceResponse = await this.requestClient<DeviceCodeResponse>({
         method: 'post',
         url: `${this.authApiBase}/device/code`,
         headers: {
@@ -694,7 +703,8 @@ class Bmw extends utils.Adapter {
           this.log.debug(`Device code response: ${JSON.stringify(res.data)}`);
           return res;
         })
-        .catch(error => {
+        .catch((caught: unknown) => {
+          const error = asRequestError(caught);
           this.log.error(`Device code request failed: ${error.message}`);
           this.log.debug(`Error stack: ${error.stack}`);
           if (error.response) {
@@ -771,7 +781,7 @@ class Bmw extends utils.Adapter {
           };
           this.log.debug(`Token request data: ${JSON.stringify(tokenRequestData)}`);
 
-          const tokenResponse = await this.requestClient({
+          const tokenResponse = await this.requestClient<BmwSession>({
             method: 'post',
             url: `${this.authApiBase}/token`,
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -786,11 +796,11 @@ class Bmw extends utils.Adapter {
           // gcid + id_token + expiry in its MQTT debug line; here we log all of them once at
           // token exchange. Tokens are shortened to avoid leaking full credentials.
           /**
-           * @param {unknown} value - Token or field value to shorten for logs.
-           * @returns {unknown} Shortened token, the original non-string value, or 'MISSING'.
+           * @param value - Token or field value to shorten for logs.
+           * @returns Shortened token, the original non-string value, or 'MISSING'.
            */
-          const shorten = value =>
-            typeof value === 'string' && value.length > 12 ? `${value.slice(0, 8)}...${value.slice(-4)} (len ${value.length})` : value || 'MISSING';
+          const shorten = (value: string | number | undefined): string =>
+            typeof value === 'string' && value.length > 12 ? `${value.slice(0, 8)}...${value.slice(-4)} (len ${value.length})` : String(value || 'MISSING');
           this.log.debug(
             `Token (evcc-comparable): scope=${this.session.scope || 'MISSING'} token_type=${this.session.token_type || 'MISSING'} expires_in=${this.session.expires_in || 'MISSING'} gcid=${this.session.gcid || 'MISSING'} id_token=${shorten(this.session.id_token)} access_token=${shorten(this.session.access_token)} refresh_token=${shorten(this.session.refresh_token)}`,
           );
@@ -830,14 +840,15 @@ class Bmw extends utils.Adapter {
           });
 
           await this.setState('cardataauth.session', JSON.stringify(this.session), true);
-          this.setState('info.connection', true, true);
+          void this.setState('info.connection', true, true);
           this.log.info(`BMW CarData authorization successful!`);
 
           // Mark this as an initial login so basicData will be fetched
           this.initialLogin = true;
 
           return true;
-        } catch (error) {
+        } catch (caught) {
+          const error = asRequestError(caught);
           const errorCode = error.response?.data?.error;
           const status = error.response?.status;
           this.log.debug(`Token polling error (status ${status ?? 'n/a'}): ${errorCode || error.message}`);
@@ -871,7 +882,7 @@ class Bmw extends utils.Adapter {
           // response) should NOT abort the flow - keep polling until the deadline.
           // This prevents the adapter from restarting the whole device flow on a
           // temporary BMW backend error (e.g. HTTP 500 invalid_access_token).
-          if (!error.response || status >= 500) {
+          if (!error.response || (status ?? 0) >= 500) {
             this.log.warn(
               `Transient token polling error (status ${status ?? 'n/a'}): ${JSON.stringify(error.response?.data) || error.message} - continuing to poll`,
             );
@@ -890,7 +901,8 @@ class Bmw extends utils.Adapter {
 
       this.log.error('Authorization timed out');
       return false;
-    } catch (error) {
+    } catch (caught) {
+      const error = asRequestError(caught);
       this.log.error(`Device flow failed: ${error.message}`);
       this.log.error(`Error stack: ${error.stack}`);
       if (error.response) {
@@ -914,10 +926,9 @@ class Bmw extends utils.Adapter {
   /**
    * Discover vehicles from the CarData mappings endpoint.
    *
-   * @param {boolean} firstStart - True on the first discovery pass after adapter start.
-   * @returns {Promise<void>}
+   * @param firstStart - True on the first discovery pass after adapter start.
    */
-  async getVehiclesv2(firstStart) {
+  async getVehiclesv2(firstStart: boolean): Promise<void> {
     const headers = {
       Authorization: `Bearer ${this.session.access_token}`,
       'x-version': 'v1',
@@ -925,7 +936,7 @@ class Bmw extends utils.Adapter {
     };
 
     this.log.debug('Fetching BMW CarData vehicle mappings');
-    await this.makeCarDataApiRequest(
+    await this.makeCarDataApiRequest<VehicleMapping[]>(
       {
         method: 'get',
         url: `${this.carDataApiBase}/customers/vehicles/mappings`,
@@ -974,7 +985,7 @@ class Bmw extends utils.Adapter {
             this.vinArray.push(vin);
             this.log.info(`Added vehicle: ${vin}`);
             if (firstStart) {
-              this.cleanObjects(vin);
+              void this.cleanObjects(vin);
             }
 
             // Create complete vehicle structure (device, states, channels, and remotes)
@@ -986,13 +997,14 @@ class Bmw extends utils.Adapter {
                 await this.handleRemoteApiCall(vin, 'basicData');
                 this.log.info(`✓ BasicData fetched for ${vin} after initial login`);
               } catch (error) {
-                this.log.warn(`Failed to fetch basicData for ${vin} after initial login: ${error.message}`);
+                this.log.warn(`Failed to fetch basicData for ${vin} after initial login: ${errorMessage(error)}`);
               }
             }
           }
         }
       })
-      .catch(error => {
+      .catch((caught: unknown) => {
+        const error = asRequestError(caught);
         this.log.error(`BMW CarData vehicle discovery failed: ${error.message}`);
         if (error.response) {
           this.log.error(`Response: ${JSON.stringify(error.response.data)}`);
@@ -1014,9 +1026,9 @@ class Bmw extends utils.Adapter {
   /**
    * Create complete vehicle structure including basic states and remote buttons
    *
-   * @param {string} vin - The vehicle VIN
+   * @param vin - The vehicle VIN
    */
-  async createVehicleStates(vin) {
+  async createVehicleStates(vin: string): Promise<void> {
     // Create vehicle device
     await this.extendObject(vin, {
       type: 'device',
@@ -1143,15 +1155,15 @@ class Bmw extends utils.Adapter {
         native: {},
       });
     }
-    this.delObjectAsync(`${vin}.lastUpdate`);
+    void this.delObjectAsync(`${vin}.lastUpdate`);
   }
 
   /**
    * Drop expired API call timestamps and return the current quota usage.
    *
-   * @returns {{used: number, remaining: number}} Current quota usage.
+   * @returns Current quota usage.
    */
-  updateQuotaStates() {
+  updateQuotaStates(): { used: number; remaining: number } {
     const now = Date.now();
     if (!this.apiCalls) {
       this.apiCalls = [];
@@ -1163,7 +1175,7 @@ class Bmw extends utils.Adapter {
 
     // Save history if calls were removed due to expiration
     if (this.apiCalls.length !== originalLength) {
-      this.setState('info.apiCallsHistory', JSON.stringify(this.apiCalls), true);
+      void this.setState('info.apiCallsHistory', JSON.stringify(this.apiCalls), true);
     }
 
     const used = this.apiCalls.length;
@@ -1176,9 +1188,9 @@ class Bmw extends utils.Adapter {
   /**
    * Record a successful or HTTP-error API call against the daily quota.
    *
-   * @returns {boolean} True if the call was recorded, false if the quota is already exhausted.
+   * @returns True if the call was recorded, false if the quota is already exhausted.
    */
-  checkQuota() {
+  checkQuota(): boolean {
     const { used, remaining } = this.updateQuotaStates();
 
     if (remaining > 0) {
@@ -1190,7 +1202,7 @@ class Bmw extends utils.Adapter {
       }
 
       // Save API calls history for persistence
-      this.setState('info.apiCallsHistory', JSON.stringify(this.apiCalls), true);
+      void this.setState('info.apiCallsHistory', JSON.stringify(this.apiCalls), true);
       return true;
     }
 
@@ -1201,11 +1213,11 @@ class Bmw extends utils.Adapter {
   /**
    * Make a CarData API request with automatic quota tracking and warning
    *
-   * @param {import('axios').AxiosRequestConfig} requestConfig - Axios request configuration
-   * @param {string} [operationName] - Name of the operation for logging
-   * @returns {Promise<import('axios').AxiosResponse>} The axios response for the CarData call.
+   * @param requestConfig - Axios request configuration
+   * @param [operationName] - Name of the operation for logging
+   * @returns The axios response for the CarData call.
    */
-  async makeCarDataApiRequest(requestConfig, operationName = 'API request') {
+  async makeCarDataApiRequest<T = unknown>(requestConfig: AxiosRequestConfig, operationName = 'API request'): Promise<AxiosResponse<T>> {
     const now = Date.now();
     if (this.carDataQuotaBlockedUntil > now) {
       const remainingMinutes = Math.max(1, Math.ceil((this.carDataQuotaBlockedUntil - now) / 60000));
@@ -1227,7 +1239,7 @@ class Bmw extends utils.Adapter {
       }
 
       // Make the API request
-      const response = await this.requestClient(requestConfig);
+      const response = await this.requestClient<T>(requestConfig);
       this.checkQuota();
 
       if (quotaAvailable) {
@@ -1237,7 +1249,8 @@ class Bmw extends utils.Adapter {
       }
 
       return response;
-    } catch (error) {
+    } catch (caught) {
+      const error = asRequestError(caught);
       if (error.response) {
         this.checkQuota();
       }
@@ -1259,43 +1272,40 @@ class Bmw extends utils.Adapter {
   /**
    * Initialize descriptions and states from telematic.json
    */
-  initializeTelematicData() {
+  initializeTelematicData(): void {
     try {
-      /** @type {import('./lib/types').TelematicCatalogueItem[]} */
-      const telematicData = JSON.parse(fs.readFileSync(path.join(__dirname, 'telematic.json'), 'utf8'));
+      const telematicData = JSON.parse(fs.readFileSync(TELEMATIC_JSON_PATH, 'utf8')) as TelematicCatalogueItem[];
 
-      telematicData.forEach(
-        /** @param {import('./lib/types').TelematicCatalogueItem} item - Catalogue entry from telematic.json. */ item => {
-          if (item.technical_identifier && item.cardata_element) {
-            this.description[item.technical_identifier] = item.cardata_element;
-            if (Array.isArray(item.typical_value_range)) {
-              this.states[item.technical_identifier] = item.typical_value_range;
-            }
+      telematicData.forEach((item: TelematicCatalogueItem) => {
+        if (item.technical_identifier && item.cardata_element) {
+          this.description[item.technical_identifier] = item.cardata_element;
+          if (Array.isArray(item.typical_value_range)) {
+            this.states[item.technical_identifier] = item.typical_value_range;
           }
-        },
-      );
+        }
+      });
 
       this.log.info(`Initialized ${Object.keys(this.description).length} descriptions, ${Object.keys(this.states).length} states`);
     } catch (error) {
-      this.log.error(`Error initializing telematic data: ${error.message}`);
+      this.log.error(`Error initializing telematic data: ${errorMessage(error)}`);
     }
   }
 
   /**
    * Pauses execution for a specified duration.
    *
-   * @param {number} ms - The duration to pause in milliseconds.
+   * @param ms - The duration to pause in milliseconds.
    */
-  sleep(ms) {
-    return new Promise(resolve => this.setTimeout(() => resolve(undefined), ms));
+  sleep(ms: number): Promise<void> {
+    return new Promise<void>(resolve => this.setTimeout(() => resolve(undefined), ms));
   }
 
   /**
    * Function to clean up old states from previous adapter versions
    *
-   * @param {string} vin - The vehicle VIN
+   * @param vin - The vehicle VIN
    */
-  async cleanObjects(vin) {
+  async cleanObjects(vin: string): Promise<void> {
     // Check if this is an upgrade from old version by looking for remotev2 states
     const remoteState = await this.getObjectAsync(`${vin}.remotev2`);
     if (remoteState) {
@@ -1341,7 +1351,7 @@ class Bmw extends utils.Adapter {
     }
   }
 
-  async refreshToken() {
+  async refreshToken(): Promise<boolean | undefined> {
     if (!this.session.refresh_token) {
       this.log.error('No refresh token available, starting new device flow');
       return await this.login();
@@ -1358,7 +1368,7 @@ class Bmw extends utils.Adapter {
     };
     this.log.debug(`Refresh request prepared (grant_type=refresh_token; credentials omitted)`);
 
-    await this.requestClient({
+    await this.requestClient<BmwSession>({
       method: 'post',
       url: `${this.authApiBase}/token`,
       headers: {
@@ -1366,7 +1376,7 @@ class Bmw extends utils.Adapter {
       },
       data: qs.stringify(refreshData),
     })
-      .then(async res => {
+      .then(res => {
         // Store refreshed tokens (keep existing session structure). Preserve the gcid if the
         // refresh response omits it - MQTT needs it as the username on auto-reconnect.
         const previousGcid = this.session?.gcid;
@@ -1374,15 +1384,16 @@ class Bmw extends utils.Adapter {
         if (!this.session.gcid && previousGcid) {
           this.session.gcid = previousGcid;
         }
-        this.setState(`cardataauth.session`, JSON.stringify(this.session), true);
-        this.setState(`info.connection`, true, true);
+        void this.setState(`cardataauth.session`, JSON.stringify(this.session), true);
+        void this.setState(`info.connection`, true, true);
         this.log.debug(`Tokens refreshed successfully - MQTT will auto-reconnect with new credentials`);
         this.mqtt?.options && (this.mqtt.options.password = this.session.id_token);
         return res.data;
       })
-      .catch(async error => {
-        // Log complete error object first
-        this.log.error(error);
+      .catch(async (caught: unknown) => {
+        const error = asRequestError(caught);
+        // Log complete error object first (passed unchanged, the logger stringifies it)
+        this.log.error(error as unknown as string);
 
         // HTTP response errors - check status code
         if (error.response) {
@@ -1391,13 +1402,13 @@ class Bmw extends utils.Adapter {
           if (status >= 400 && status < 500) {
             // 4xx errors indicate authentication problems - reset needed
             this.log.error(`Token refresh failed with HTTP ${status} auth error - starting new device flow`);
-            this.setState(`info.connection`, false, true);
+            void this.setState(`info.connection`, false, true);
             return await this.login();
           }
         }
 
         this.log.warn(`Token refresh failed, will retry on next refresh cycle. You can also delete bmw.0.cardataauth.session state to force re-login.`);
-        this.setState(`info.connection`, false, true);
+        void this.setState(`info.connection`, false, true);
         return;
       });
   }
@@ -1405,9 +1416,10 @@ class Bmw extends utils.Adapter {
   /**
    * Connect to the BMW CarData MQTT stream and subscribe to vehicle topics.
    *
-   * @returns {Promise<boolean>} False when MQTT credentials are missing, otherwise true after starting the client.
+   * @returns False when MQTT credentials are missing, otherwise true after starting the client.
    */
-  async connectMQTT() {
+  // eslint-disable-next-line @typescript-eslint/require-await -- kept async: callers await the former Promise-returning API
+  async connectMQTT(): Promise<boolean> {
     if (!this.session.id_token) {
       this.log.warn(`No MQTT credentials available (missing ID token)`);
       return false;
@@ -1440,10 +1452,10 @@ class Bmw extends utils.Adapter {
     const client = (this.mqtt = mqtt.connect(brokerUrl, options));
     // Invalidate pending SUBACK callbacks whenever this connection is no longer usable.
     let subscriptionGeneration = 0;
-    const resetSubscriptionStatus = () => {
+    const resetSubscriptionStatus = (): void => {
       subscriptionGeneration++;
       if (this.mqtt === client) {
-        this.setState('info.mqttConnected', false, true);
+        void this.setState('info.mqttConnected', false, true);
       }
     };
     resetSubscriptionStatus();
@@ -1458,15 +1470,14 @@ class Bmw extends utils.Adapter {
       const topic = `${mqttUsername}/+`;
       // MQTT.js may otherwise return an empty grant list for a cached subscription
       // on reconnect. Request a fresh SUBACK without changing automatic reconnect options.
-      /** @satisfies {import('mqtt').ISubscriptionMap} */
-      const subscriptions = { [topic]: { qos: 0 } };
+      const subscriptions: mqtt.ISubscriptionMap = { [topic]: { qos: 0 } };
       // This MQTT.js flag is also used by its built-in resubscribe implementation.
       client.subscribe(Object.assign(subscriptions, { resubscribe: true }), (err, granted) => {
         if (this.mqtt !== client || generation !== subscriptionGeneration || !client.connected || client.disconnecting) {
           return;
         }
         const confirmed = granted?.length === 1 && granted[0].topic === topic && [0, 1, 2].includes(granted[0].qos);
-        this.setState('info.mqttConnected', !err && confirmed, true);
+        void this.setState('info.mqttConnected', !err && confirmed, true);
         if (err) {
           this.log.error(`MQTT subscription failed: ${err.message}`);
         } else if (!confirmed) {
@@ -1478,7 +1489,7 @@ class Bmw extends utils.Adapter {
     });
 
     this.mqtt.on('message', (topic, message) => {
-      this.handleMQTTMessage(topic, message);
+      void this.handleMQTTMessage(topic, message);
     });
 
     this.mqtt.on('error', async error => {
@@ -1500,7 +1511,7 @@ class Bmw extends utils.Adapter {
           await this.refreshToken();
           this.log.debug(`Token refreshed - MQTT client will auto-reconnect with new credentials`);
         } catch (refreshError) {
-          this.log.error(`Token refresh failed: ${refreshError}`);
+          this.log.error(`Token refresh failed: ${String(refreshError)}`);
           this.log.warn(`MQTT will retry connection with current token via built-in reconnection`);
         }
       } else {
@@ -1528,13 +1539,12 @@ class Bmw extends utils.Adapter {
   /**
    * Handle an incoming BMW MQTT payload and forward telematic data for the VIN.
    *
-   * @param {string} topic - MQTT topic, expected as `{gcid}/{vin}`.
-   * @param {Buffer} message - Raw MQTT payload.
-   * @returns {Promise<void>}
+   * @param topic - MQTT topic, expected as `{gcid}/{vin}`.
+   * @param message - Raw MQTT payload.
    */
-  async handleMQTTMessage(topic, message) {
+  async handleMQTTMessage(topic: string, message: Buffer): Promise<void> {
     try {
-      const data = JSON.parse(message.toString());
+      const data = JSON.parse(message.toString()) as StreamMessage;
       this.log.debug(`MQTT message on ${topic}: ${JSON.stringify(data)}`);
       const topicParts = topic.split('/');
 
@@ -1566,17 +1576,17 @@ class Bmw extends utils.Adapter {
         }
       }
     } catch (error) {
-      this.log.warn(`Failed to parse MQTT message: ${error.message}`);
+      this.log.warn(`Failed to parse MQTT message: ${errorMessage(error)}`);
     }
   }
 
   /**
    * Check for position data and trigger reverse geocoding if available
    *
-   * @param {string} vin - The vehicle VIN
-   * @param {import('./lib/types').TelematicDataMap} data - The data object containing telematic data
+   * @param vin - The vehicle VIN
+   * @param data - The data object containing telematic data
    */
-  checkPositionFromData(vin, data) {
+  checkPositionFromData(vin: string, data: TelematicDataMap): void {
     if (!this.config.reverseGeocode) {
       return;
     }
@@ -1588,8 +1598,8 @@ class Bmw extends utils.Adapter {
     const lonData = data[lonKey];
 
     if (latData?.value != null && lonData?.value != null) {
-      const latitude = parseFloat(/** @type {string} */ (latData.value));
-      const longitude = parseFloat(/** @type {string} */ (lonData.value));
+      const latitude = parseFloat(latData.value as string);
+      const longitude = parseFloat(lonData.value as string);
 
       if (!isNaN(latitude) && !isNaN(longitude)) {
         this.checkAndTriggerReverseGeocode(vin, latitude, longitude);
@@ -1600,7 +1610,7 @@ class Bmw extends utils.Adapter {
   /**
    * Clean up existing containers that start with "ioBroker"
    */
-  async cleanupAllContainers() {
+  async cleanupAllContainers(): Promise<boolean> {
     try {
       const headers = {
         Authorization: `Bearer ${this.session.access_token}`,
@@ -1611,7 +1621,7 @@ class Bmw extends utils.Adapter {
       this.log.info(`Cleaning up existing ioBroker containers...`);
 
       // Get all existing containers
-      const response = await this.makeCarDataApiRequest(
+      const response = await this.makeCarDataApiRequest<ContainerListResponse>(
         {
           method: 'get',
           url: `${this.carDataApiBase}/customers/containers`,
@@ -1620,13 +1630,10 @@ class Bmw extends utils.Adapter {
         'list containers',
       );
 
-      /** @type {import('./lib/types').BmwContainer[]} */
-      const containers = response.data.containers || [];
+      const containers: BmwContainer[] = response.data.containers || [];
       // DELETED containers are already gone (they only linger in the list until BMW purges
       // them after 29 days); re-deleting them wastes API calls against the daily quota.
-      const ioBrokerContainers = containers.filter(
-        /** @param {import('./lib/types').BmwContainer} container - Listed CarData container. */ container => container.state !== 'DELETED',
-      );
+      const ioBrokerContainers = containers.filter((container: BmwContainer) => container.state !== 'DELETED');
 
       this.log.info(`Found ${containers.length} total containers, ${ioBrokerContainers.length} to delete`);
 
@@ -1643,13 +1650,14 @@ class Bmw extends utils.Adapter {
           );
           this.log.debug(`Deleted ioBroker container: ${container.containerId} (${container.name})`);
         } catch (error) {
-          this.log.warn(`Failed to delete container ${container.containerId}: ${error.message}`);
+          this.log.warn(`Failed to delete container ${container.containerId}: ${errorMessage(error)}`);
         }
       }
 
       this.log.info(`Container cleanup completed - deleted ${ioBrokerContainers.length} ioBroker containers`);
       return true;
-    } catch (error) {
+    } catch (caught) {
+      const error = asRequestError(caught);
       this.log.error(`Failed to cleanup containers: ${error.message}`);
       if (error.response) {
         this.log.error(`Response: ${JSON.stringify(error.response.data)}`);
@@ -1663,7 +1671,7 @@ class Bmw extends utils.Adapter {
    * telematic.json, or a reduced curated set when config.reducedContainer is enabled
    * (in which case all existing containers are deleted first).
    */
-  async createTelematicContainer() {
+  async createTelematicContainer(): Promise<boolean> {
     try {
       const reducedContainer = this.config.reducedContainer === true;
 
@@ -1687,7 +1695,7 @@ class Bmw extends utils.Adapter {
       // Check if we already have a stored container ID (skipped in reduced mode)
       const storedContainerId = reducedContainer ? null : await this.getStateAsync('containerInfo.containerId');
       if (storedContainerId && storedContainerId.val) {
-        this.containerId = /** @type {string} */ (storedContainerId.val);
+        this.containerId = storedContainerId.val as string;
         this.log.info(`Using existing container ID: ${this.containerId}`);
 
         // Inspect the stored container against the account's container list. This logs
@@ -1695,7 +1703,7 @@ class Bmw extends utils.Adapter {
         // outdated reduced container or a non-ACTIVE one; full containers are kept untouched.
         // Non-fatal: on any error we just skip the check.
         try {
-          const listResponse = await this.makeCarDataApiRequest(
+          const listResponse = await this.makeCarDataApiRequest<ContainerListResponse>(
             {
               method: 'get',
               url: `${this.carDataApiBase}/customers/containers`,
@@ -1703,20 +1711,15 @@ class Bmw extends utils.Adapter {
             },
             'list containers',
           );
-          /** @type {import('./lib/types').BmwContainer[]} */
-          const existingContainers = listResponse.data?.containers || [];
-          const activeCount = existingContainers.filter(
-            /** @param {import('./lib/types').BmwContainer} container - Listed CarData container. */ container => container.state === 'ACTIVE',
-          ).length;
+          const existingContainers: BmwContainer[] = listResponse.data?.containers || [];
+          const activeCount = existingContainers.filter((container: BmwContainer) => container.state === 'ACTIVE').length;
           this.log.debug(`Account has ${existingContainers.length}/10 containers (${activeCount} ACTIVE)`);
           for (const container of existingContainers) {
             const marker = container.containerId === this.containerId ? ' <- active' : '';
             this.log.debug(`Container ${container.containerId} state=${container.state} name=${container.name} purpose=${container.purpose}${marker}`);
           }
 
-          const activeContainer = existingContainers.find(
-            /** @param {import('./lib/types').BmwContainer} container - Listed CarData container. */ container => container.containerId === this.containerId,
-          );
+          const activeContainer = existingContainers.find((container: BmwContainer) => container.containerId === this.containerId);
           if (activeContainer) {
             // The list endpoint returns name and purpose but NOT technicalDescriptors, so the
             // key set of an existing container cannot be read back (evcc confirms this). We
@@ -1748,7 +1751,7 @@ class Bmw extends utils.Adapter {
                   `delete outdated container ${this.containerId}`,
                 );
               } catch (deleteError) {
-                this.log.warn(`Failed to delete outdated container ${this.containerId}: ${deleteError.message}`);
+                this.log.warn(`Failed to delete outdated container ${this.containerId}: ${errorMessage(deleteError)}`);
               }
               await this.delObjectAsync('containerInfo.containerId').catch(() => {});
               this.containerId = null;
@@ -1759,7 +1762,7 @@ class Bmw extends utils.Adapter {
             this.containerId = null;
           }
         } catch (inspectError) {
-          this.log.debug(`Could not inspect stored container: ${inspectError.message}`);
+          this.log.debug(`Could not inspect stored container: ${errorMessage(inspectError)}`);
         }
       }
 
@@ -1790,7 +1793,7 @@ class Bmw extends utils.Adapter {
                   containerValid = true;
                 }
               } catch (vinError) {
-                this.log.debug(`Container validation failed for ${vin}: ${vinError.message}`);
+                this.log.debug(`Container validation failed for ${vin}: ${errorMessage(vinError)}`);
                 // Continue testing with other vehicles
               }
             }
@@ -1820,7 +1823,7 @@ class Bmw extends utils.Adapter {
             return true;
           }
         } catch (validationError) {
-          this.log.warn(`Existing container ID ${this.containerId} validation failed: ${validationError.message}`);
+          this.log.warn(`Existing container ID ${this.containerId} validation failed: ${errorMessage(validationError)}`);
           this.log.info(`Will create a new container`);
         }
       }
@@ -1831,7 +1834,7 @@ class Bmw extends utils.Adapter {
       // because all containers were already deleted above.
       if (!reducedContainer) {
         try {
-          const listResponse = await this.makeCarDataApiRequest(
+          const listResponse = await this.makeCarDataApiRequest<ContainerListResponse>(
             {
               method: 'get',
               url: `${this.carDataApiBase}/customers/containers`,
@@ -1839,11 +1842,8 @@ class Bmw extends utils.Adapter {
             },
             'list containers',
           );
-          /** @type {import('./lib/types').BmwContainer[]} */
-          const existingContainers = listResponse.data?.containers || [];
-          const activeCount = existingContainers.filter(
-            /** @param {import('./lib/types').BmwContainer} container - Listed CarData container. */ container => container.state === 'ACTIVE',
-          ).length;
+          const existingContainers: BmwContainer[] = listResponse.data?.containers || [];
+          const activeCount = existingContainers.filter((container: BmwContainer) => container.state === 'ACTIVE').length;
           this.log.info(`Found ${existingContainers.length}/10 existing containers (${activeCount} ACTIVE) before creating a new one`);
           for (const container of existingContainers) {
             this.log.debug(`Existing container: ${container.containerId} state=${container.state} name=${container.name}`);
@@ -1857,22 +1857,19 @@ class Bmw extends utils.Adapter {
           }
         } catch (listError) {
           // Non-fatal: continue to creation, which will surface the real error.
-          this.log.warn(`Could not list existing containers before creation: ${listError.message}`);
+          this.log.warn(`Could not list existing containers before creation: ${errorMessage(listError)}`);
         }
       }
 
       // Read telematic.json file
-      const fs = require('node:fs');
-      const path = require('node:path');
-      const telematicPath = path.join(__dirname, 'telematic.json');
+      const telematicPath = TELEMATIC_JSON_PATH;
 
       if (!fs.existsSync(telematicPath)) {
         this.log.error(`telematic.json file not found`);
         return false;
       }
 
-      /** @type {import('./lib/types').TelematicCatalogueItem[]} */
-      const telematicData = JSON.parse(fs.readFileSync(telematicPath, 'utf8'));
+      const telematicData = JSON.parse(fs.readFileSync(telematicPath, 'utf8')) as TelematicCatalogueItem[];
 
       // Container descriptor set. Seven catalogue keys are documented as not retrievable
       // via the telematicData endpoint (they return via dedicated endpoints or the BASIC_DATA
@@ -1888,32 +1885,23 @@ class Bmw extends utils.Adapter {
         'vehicle.sim.status',
         'vehicle.vehicleIdentification.connectedDriveContractList',
       ];
-      const fullDescriptors = /** @type {string[]} */ (
-        telematicData
-          .map(/** @param {import('./lib/types').TelematicCatalogueItem} item - Catalogue entry from telematic.json. */ item => item.technical_identifier)
-          .filter(
-            /** @param {string | undefined} identifier - Technical identifier, if the catalogue entry has one. */ identifier =>
-              !!identifier && !NON_RETRIEVABLE_KEYS.includes(identifier),
-          )
-      );
-      const streamingDescriptors = /** @type {string[]} */ (
-        telematicData
-          .filter(
-            /** @param {import('./lib/types').TelematicCatalogueItem} item - Catalogue entry from telematic.json. */ item =>
-              !!(item.streaming_capable && item.technical_identifier),
-          )
-          .map(/** @param {import('./lib/types').TelematicCatalogueItem} item - Catalogue entry from telematic.json. */ item => item.technical_identifier)
-      );
+      const fullDescriptors = telematicData
+        .map(item => item.technical_identifier)
+        .filter((identifier): identifier is string => !!identifier && !NON_RETRIEVABLE_KEYS.includes(identifier));
+      const streamingDescriptors = telematicData
+        .filter(item => !!(item.streaming_capable && item.technical_identifier))
+        // the filter above guarantees a technical identifier
+        .map(item => item.technical_identifier as string);
 
       // POST a new container with the given descriptors and return the API response so the
       // caller can persist the containerId.
       /**
-       * @param {string[]} descriptors - Technical identifiers to include in the container.
-       * @param {string} label - Purpose label written into the container.
-       * @returns {Promise<import('axios').AxiosResponse>} The axios response of the container create call.
+       * @param descriptors - Technical identifiers to include in the container.
+       * @param label - Purpose label written into the container.
+       * @returns The axios response of the container create call.
        */
-      const postContainer = (descriptors, label) =>
-        this.makeCarDataApiRequest(
+      const postContainer = (descriptors: string[], label: string): Promise<AxiosResponse<ContainerCreateResponse>> =>
+        this.makeCarDataApiRequest<ContainerCreateResponse>(
           {
             method: 'post',
             url: `${this.carDataApiBase}/customers/containers`,
@@ -1927,7 +1915,7 @@ class Bmw extends utils.Adapter {
           'create telematic container',
         );
 
-      let response;
+      let response: AxiosResponse<ContainerCreateResponse> | undefined;
       if (reducedContainer) {
         this.log.info(`Creating REDUCED container with ${REDUCED_TELEMATIC_KEYS.length} technical identifiers`);
         response = await postContainer(REDUCED_TELEMATIC_KEYS, 'Reduced container');
@@ -1946,7 +1934,8 @@ class Bmw extends utils.Adapter {
           try {
             response = await postContainer(tier.descriptors, tier.label);
             break;
-          } catch (tierError) {
+          } catch (caught) {
+            const tierError = asRequestError(caught);
             const status = tierError.response?.status;
             const exveErrorId = tierError.response?.data?.exveErrorId;
             // Only a 403 is retried with a smaller set; on the last tier or any other error
@@ -2010,11 +1999,12 @@ class Bmw extends utils.Adapter {
             this.log.warn(`No initial telematic data retrieved for ${vin}`);
           }
         } catch (error) {
-          this.log.error(`Failed to fetch initial telematic data for ${vin}: ${error.message}`);
+          this.log.error(`Failed to fetch initial telematic data for ${vin}: ${errorMessage(error)}`);
         }
       }
       return true;
-    } catch (error) {
+    } catch (caught) {
+      const error = asRequestError(caught);
       this.log.error(`Failed to create telematic container: ${error.message}`);
       if (error.response) {
         const status = error.response.status;
@@ -2051,10 +2041,10 @@ class Bmw extends utils.Adapter {
   /**
    * Get telematic container data for a specific vehicle
    *
-   * @param {string} vin - The vehicle VIN
-   * @param {string | null} containerId - The container ID to retrieve data from
+   * @param vin - The vehicle VIN
+   * @param containerId - The container ID to retrieve data from
    */
-  async getTelematicContainer(vin, containerId) {
+  async getTelematicContainer(vin: string, containerId: string | null): Promise<TelematicContainerResponse | null> {
     // Reset before each attempt; the catch block records the structured error so
     // callers (notably container validation) can tell a genuinely invalid container
     // (CU-105) apart from a transient/server-side rejection (e.g. CU-400).
@@ -2068,7 +2058,7 @@ class Bmw extends utils.Adapter {
 
       this.log.debug(`Retrieving telematic data for VIN: ${vin}, Container ID: ${containerId}`);
 
-      const response = await this.makeCarDataApiRequest(
+      const response = await this.makeCarDataApiRequest<TelematicContainerResponse>(
         {
           method: 'get',
           url: `${this.carDataApiBase}/customers/vehicles/${vin}/telematicData`,
@@ -2083,8 +2073,7 @@ class Bmw extends utils.Adapter {
       // Filter out telematic data entries with null timestamps (not relevant for the car)
       if (response.data.telematicData) {
         const originalCount = Object.keys(response.data.telematicData).length;
-        /** @type {import('./lib/types').TelematicDataMap} */
-        const filteredTelematicData = {};
+        const filteredTelematicData: TelematicDataMap = {};
 
         for (const [key, data] of Object.entries(response.data.telematicData)) {
           if (data.timestamp !== null || data.value !== null) {
@@ -2105,7 +2094,8 @@ class Bmw extends utils.Adapter {
       this.log.debug(`Filtered telematic data: ${JSON.stringify(response.data)}`);
 
       return response.data;
-    } catch (error) {
+    } catch (caught) {
+      const error = asRequestError(caught);
       this.telematicFetchError = {
         status: error.response?.status ?? null,
         exveErrorId: error.response?.data?.exveErrorId ?? null,
@@ -2126,12 +2116,17 @@ class Bmw extends utils.Adapter {
   /**
    * Fetch charging history with pagination support
    *
-   * @param {string} vin - The vehicle VIN
-   * @param {string} fromDate - Start date in ISO format
-   * @param {string} toDate - End date in ISO format
-   * @param {string|null} nextToken - Optional pagination token
+   * @param vin - The vehicle VIN
+   * @param fromDate - Start date in ISO format
+   * @param toDate - End date in ISO format
+   * @param nextToken - Optional pagination token
    */
-  async fetchChargingHistory(vin, fromDate, toDate, nextToken = null) {
+  async fetchChargingHistory(
+    vin: string,
+    fromDate: string,
+    toDate: string,
+    nextToken: string | null = null,
+  ): Promise<{ data: unknown[]; totalSessions: number } | null> {
     try {
       const headers = {
         Authorization: `Bearer ${this.session.access_token}`,
@@ -2139,12 +2134,11 @@ class Bmw extends utils.Adapter {
         Accept: 'application/json',
       };
 
-      /** @type {import('./lib/types').ChargingHistoryParams} */
-      const params = nextToken ? { from: fromDate, to: toDate, nextToken } : { from: fromDate, to: toDate };
+      const params: ChargingHistoryParams = nextToken ? { from: fromDate, to: toDate, nextToken } : { from: fromDate, to: toDate };
 
       this.log.debug(`Fetching charging history for ${vin} from ${fromDate} to ${toDate}${nextToken ? ` (page token: ${nextToken})` : ''}`);
 
-      const response = await this.makeCarDataApiRequest(
+      const response = await this.makeCarDataApiRequest<ChargingHistoryResponse>(
         {
           method: 'get',
           url: `${this.carDataApiBase}/customers/vehicles/${vin}/chargingHistory`,
@@ -2171,7 +2165,8 @@ class Bmw extends utils.Adapter {
         data: allData,
         totalSessions: allData.length,
       };
-    } catch (error) {
+    } catch (caught) {
+      const error = asRequestError(caught);
       this.log.error(`Failed to fetch charging history for ${vin}: ${error.message}`);
       if (error.response) {
         this.log.error(`Response status: ${error.response.status}`);
@@ -2184,7 +2179,7 @@ class Bmw extends utils.Adapter {
   /**
    * Setup telematic container by reusing existing one or creating a new one
    */
-  async setupTelematicContainer() {
+  async setupTelematicContainer(): Promise<boolean> {
     this.log.info(`Setting up telematic container...`);
 
     // Try to create/reuse container (cleanup only happens if existing container is invalid)
@@ -2204,15 +2199,15 @@ class Bmw extends utils.Adapter {
   /**
    * Reverse geocode position using OpenStreetMap Nominatim
    *
-   * @param {number} latitude - The latitude value
-   * @param {number} longitude - The longitude value
-   * @param {string} vin - The vehicle VIN
+   * @param latitude - The latitude value
+   * @param longitude - The longitude value
+   * @param vin - The vehicle VIN
    */
-  async reversePosition(latitude, longitude, vin) {
+  async reversePosition(latitude: number, longitude: number, vin: string): Promise<void> {
     this.log.debug(`Reverse geocoding for ${vin}: ${latitude}, ${longitude}`);
 
     try {
-      const response = await axios.get('https://nominatim.openstreetmap.org/reverse', {
+      const response = await axios.get<NominatimReverseResponse | undefined>('https://nominatim.openstreetmap.org/reverse', {
         params: { lat: latitude, lon: longitude, format: 'json', zoom: 18 },
         headers: { 'User-Agent': 'ioBroker/bmw-adapter' },
         timeout: 10000,
@@ -2260,7 +2255,7 @@ class Bmw extends utils.Adapter {
 
       this.log.info(`Address updated for ${vin}: ${fullAddress}`);
     } catch (error) {
-      this.log.error(`Reverse geocoding failed: ${error.message}`);
+      this.log.error(`Reverse geocoding failed: ${errorMessage(error)}`);
     }
   }
 
@@ -2268,11 +2263,11 @@ class Bmw extends utils.Adapter {
    * Check and trigger reverse geocoding with debounce
    * Only triggers if position hasn't changed for 30 seconds
    *
-   * @param {string} vin - The vehicle VIN
-   * @param {number} latitude - Current latitude
-   * @param {number} longitude - Current longitude
+   * @param vin - The vehicle VIN
+   * @param latitude - Current latitude
+   * @param longitude - Current longitude
    */
-  checkAndTriggerReverseGeocode(vin, latitude, longitude) {
+  checkAndTriggerReverseGeocode(vin: string, latitude: number, longitude: number): void {
     if (!this.config.reverseGeocode) {
       return;
     }
@@ -2295,7 +2290,7 @@ class Bmw extends utils.Adapter {
       // Set new debounce timer
       this.reverseGeocodeTimers[vin] = this.setTimeout(() => {
         this.log.debug(`Position stable for 30s, triggering reverse geocode for ${vin}`);
-        this.reversePosition(latitude, longitude, vin);
+        void this.reversePosition(latitude, longitude, vin);
       }, DEBOUNCE_MS);
 
       this.log.debug(`Position changed for ${vin}, debounce timer reset`);
@@ -2305,9 +2300,9 @@ class Bmw extends utils.Adapter {
   /**
    * Is called when adapter shuts down - callback has to be called under any circumstances!
    *
-   * @param {() => void} callback - A function to be called when the adapter shuts down.
+   * @param callback - A function to be called when the adapter shuts down.
    */
-  async onUnload(callback) {
+  onUnload(callback: () => void): void {
     try {
       // Clear all intervals and timeouts
       this.clearInterval(this.updateInterval);
@@ -2334,12 +2329,13 @@ class Bmw extends utils.Adapter {
       }
 
       // Update connection states
-      this.setState('info.connection', false, true);
-      this.setState('info.mqttConnected', false, true);
+      void this.setState('info.connection', false, true);
+      void this.setState('info.mqttConnected', false, true);
 
       callback();
     } catch (e) {
-      this.log.error(e);
+      // passed unchanged, the logger stringifies it
+      this.log.error(e as string);
       callback();
     }
   }
@@ -2347,10 +2343,10 @@ class Bmw extends utils.Adapter {
   /**
    * Is called if a subscribed state changes
    *
-   * @param {string} id - The ID of the state that changed.
-   * @param {ioBroker.State | null | undefined} state - The new state value or null if the state was deleted.
+   * @param id - The ID of the state that changed.
+   * @param state - The new state value or null if the state was deleted.
    */
-  async onStateChange(id, state) {
+  async onStateChange(id: string, state: ioBroker.State | null | undefined): Promise<void> {
     if (state && !state.ack) {
       if (id.endsWith('.abrp.sendNow')) {
         const idParts = id.split('.');
@@ -2374,11 +2370,11 @@ class Bmw extends utils.Adapter {
         try {
           await this.handleRemoteApiCall(vin, buttonName);
         } catch (error) {
-          this.log.error(`Failed to handle remote API call ${buttonName} for ${vin}: ${error.message}`);
+          this.log.error(`Failed to handle remote API call ${buttonName} for ${vin}: ${errorMessage(error)}`);
         }
 
         // Reset the button state
-        this.setState(id, false, true);
+        void this.setState(id, false, true);
         return;
       }
 
@@ -2387,17 +2383,17 @@ class Bmw extends utils.Adapter {
       this.log.info(`BMW CarData only provides vehicle data, no command functionality`);
 
       // Reset the state to acknowledge it
-      this.setState(id, state.val, true);
+      void this.setState(id, state.val, true);
     }
   }
 
   /**
    * Handle remote API calls generically based on button name
    *
-   * @param {string} vin - Vehicle VIN
-   * @param {string} buttonName - Name of the button pressed
+   * @param vin - Vehicle VIN
+   * @param buttonName - Name of the button pressed
    */
-  async handleRemoteApiCall(vin, buttonName) {
+  async handleRemoteApiCall(vin: string, buttonName: string): Promise<void> {
     const headers = {
       Authorization: `Bearer ${this.session.access_token}`,
       'x-version': 'v1',
@@ -2432,7 +2428,7 @@ class Bmw extends utils.Adapter {
 
       case 'basicData': {
         // Handle basicData endpoint
-        const basicResponse = await this.makeCarDataApiRequest(
+        const basicResponse = await this.makeCarDataApiRequest<BasicDataResponse | undefined>(
           {
             method: 'get',
             url: `${this.carDataApiBase}/customers/vehicles/${vin}/basicData`,
@@ -2501,14 +2497,14 @@ class Bmw extends utils.Adapter {
       case 'image': {
         // Handle vehicle image endpoint
         //special request to receive raw image data
-        const imageResponse = await this.requestClient({
+        const imageResponse = await this.requestClient<Buffer | undefined>({
           method: 'get',
           url: `${this.carDataApiBase}/customers/vehicles/${vin}/image`,
           headers: headers,
           responseType: 'arraybuffer', // Important to get raw binary data
         });
         this.apiCalls.push(Date.now());
-        this.setState('info.apiCallsHistory', JSON.stringify(this.apiCalls), true);
+        void this.setState('info.apiCallsHistory', JSON.stringify(this.apiCalls), true);
 
         if (imageResponse.data) {
           await this.extendObject(`${vin}.api.image`, {
@@ -2524,7 +2520,7 @@ class Bmw extends utils.Adapter {
             native: {},
           });
           //convert raw png string to base64
-          const base64Image = `data:image/png;base64,${Buffer.from(imageResponse.data, 'binary').toString('base64')}`;
+          const base64Image = `data:image/png;base64,${Buffer.from(imageResponse.data).toString('base64')}`;
           await this.setState(`${vin}.api.image`, base64Image, true);
         }
 
@@ -2585,11 +2581,8 @@ class Bmw extends utils.Adapter {
 
 if (require.main !== module) {
   // Export the constructor in compact mode
-  /**
-   * @param {Partial<utils.AdapterOptions>} [options] - Optional adapter configuration options.
-   */
-  module.exports = options => new Bmw(options);
+  module.exports = (options: Partial<utils.AdapterOptions> | undefined) => new Bmw(options);
 } else {
   // otherwise start the instance directly
-  new Bmw();
+  (() => new Bmw())();
 }
