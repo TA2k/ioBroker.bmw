@@ -1,6 +1,6 @@
 /**
- * Shared typings for the JS BMW adapter. These describe the session, quota,
- * map and API shapes used on the adapter instance; they are not compiled.
+ * Shared typings for the BMW adapter. These describe the session, quota,
+ * map and API shapes used on the adapter instance (type-only module).
  */
 
 /** OAuth/session tokens returned by the BMW identity service. */
@@ -111,4 +111,110 @@ export interface ChargingHistoryParams {
   to: string;
   /** Pagination token from the previous page, if any. */
   nextToken?: string;
+}
+
+/** Response of the OAuth device code endpoint (RFC 8628). */
+export interface DeviceCodeResponse {
+  /** Code the user enters on the verification page. */
+  user_code: string;
+  /** Code used to poll the token endpoint. */
+  device_code: string;
+  /** Verification URL including the user code (optional, not sent by BMW). */
+  verification_uri_complete?: string;
+  /** Verification URL. */
+  verification_uri: string;
+  /** Lifetime of the device code in seconds. */
+  expires_in: number;
+  /** Minimum polling interval in seconds. */
+  interval: number;
+}
+
+/** One entry of the CarData vehicle mappings list. */
+export interface VehicleMapping {
+  /** Vehicle identification number. */
+  vin?: string;
+  /** Further mapping fields (mapping type, dates) used only for logging. */
+  [key: string]: unknown;
+}
+
+/** Response of the container list endpoint. */
+export interface ContainerListResponse {
+  /** Containers of the account. */
+  containers?: BmwContainer[];
+}
+
+/** Response of the container create endpoint. */
+export interface ContainerCreateResponse {
+  /** Identifier of the new container. */
+  containerId: string;
+  /** Further fields used only for logging. */
+  [key: string]: unknown;
+}
+
+/** Response of the telematicData endpoint. */
+export interface TelematicContainerResponse {
+  /** Telematic data points keyed by technical identifier. */
+  telematicData?: TelematicDataMap;
+  /** Further fields are stored unchanged. */
+  [key: string]: unknown;
+}
+
+/** One page of the charging history endpoint. */
+export interface ChargingHistoryResponse {
+  /** Charging sessions of this page. */
+  data?: unknown[];
+  /** Token of the next page, if any. */
+  next_token?: string;
+}
+
+/** Response of the basicData endpoint (only the fields the adapter reads are typed). */
+export interface BasicDataResponse {
+  /** Brand, e.g. BMW or MINI. */
+  brand?: string;
+  /** Model name. */
+  modelName?: string;
+  /** Model series. */
+  series?: string;
+  /** Further fields are stored unchanged via json2iob. */
+  [key: string]: unknown;
+}
+
+/** Message received on the BMW CarData MQTT stream. */
+export interface StreamMessage {
+  /** Vehicle identification number. */
+  vin?: string;
+  /** Telematic data points keyed by technical identifier. */
+  data?: TelematicDataMap;
+  /** Further fields (entityId, topic, timestamp) used only for logging. */
+  [key: string]: unknown;
+}
+
+/** Address part of a Nominatim reverse geocoding response. */
+export interface NominatimAddress {
+  /** Road name. */
+  road?: string;
+  /** Street name (fallback for road). */
+  street?: string;
+  /** House number. */
+  house_number?: string;
+  /** Postal code. */
+  postcode?: string;
+  /** City name. */
+  city?: string;
+  /** Town name (fallback for city). */
+  town?: string;
+  /** Village name (fallback for city). */
+  village?: string;
+  /** Municipality name (fallback for city). */
+  municipality?: string;
+  /** Country name. */
+  country?: string;
+}
+
+/** Nominatim reverse geocoding response (only the fields the adapter reads). */
+export interface NominatimReverseResponse {
+  /** Full display name of the location. */
+  display_name?: string;
+  /** Structured address. */
+  address?: NominatimAddress;
 }
