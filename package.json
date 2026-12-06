@@ -41,29 +41,34 @@
     "@types/node": "^22.20.5",
     "@types/qs": "^6.15.1",
     "globals": "^17.14.0",
+    "source-map-support": "^0.5.21",
+    "ts-node": "^10.9.2",
     "typescript": "~6.0.3"
   },
-  "main": "main.js",
+  "main": "build/main.js",
   "files": [
     "admin/",
-    "lib/",
+    "build/",
     "www/",
     "io-package.json",
     "LICENSE",
-    "main.js",
     "telematic.json"
   ],
   "scripts": {
-    "test:js": "mocha --config test/mocharc.custom.json \"{!(node_modules|test)/**/*.test.js,*.test.js,test/**/test!(PackageFiles|Startup).js}\"",
+    "build:ts": "tsc -p tsconfig.build.json",
+    "build": "npm run build:ts",
+    "watch:ts": "tsc -p tsconfig.build.json --watch",
+    "watch": "npm run watch:ts",
+    "test:ts": "mocha --config test/mocharc.custom.json \"src/**/*.test.ts\"",
     "test:package": "mocha test/package --exit",
     "test:integration": "mocha test/integration --exit",
-    "test": "npm run test:js && npm run test:package && npm run test:integration",
-    "check": "tsc --noEmit -p tsconfig.check.json",
+    "test": "npm run test:ts && npm run test:package && npm run test:integration",
+    "check": "tsc --noEmit",
     "lint": "eslint -c eslint.config.mjs .",
     "lintdebug": "eslint --debug -c eslint.config.mjs . | more",
     "translate": "translate-adapter",
     "release": "release-script --all",
-    "make": "npm run lint && npm run check && npm run test"
+    "make": "npm run lint && npm run check && npm run build && npm run test"
   },
   "bugs": {
     "url": "https://github.com/TA2k/ioBroker.bmw/issues"
