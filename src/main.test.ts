@@ -539,3 +539,22 @@ describe('Startup discovery recovery and periodic telematic updates (#354)', () 
     expect(f.adapter.discoveryRetryTimeout).to.equal(null);
   });
 });
+
+describe('telematic.json catalogue', () => {
+  it('is found from the TypeScript sources (same relative path as from build/)', () => {
+    const errors: string[] = [];
+    const createAdapter = loadAdapterFactory({
+      '@iobroker/adapter-core': {
+        Adapter: class {
+          log = { info() {}, warn() {}, debug() {}, error: (msg: string) => errors.push(msg) };
+          on(): void {}
+        },
+      },
+    });
+    const adapter = createAdapter();
+    adapter.initializeTelematicData();
+    expect(errors).to.deep.equal([]);
+    expect(Object.keys(adapter.description).length).to.be.greaterThan(200);
+    expect(Object.keys(adapter.states).length).to.be.greaterThan(0);
+  });
+});
