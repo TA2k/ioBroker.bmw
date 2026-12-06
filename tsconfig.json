@@ -29,6 +29,6 @@
         "sourceMap": true,
         "inlineSourceMap": false
     },
-    "include": ["src/**/*.ts", "test/**/*.ts", "admin/**/*.ts", "eslint.config.mjs", "prettier.config.mjs"],
+    "include": ["src/**/*.ts", "test/**/*.ts", "admin/**/*.ts"],
     "exclude": ["build/**", "node_modules/**", "widgets/**"]
 }

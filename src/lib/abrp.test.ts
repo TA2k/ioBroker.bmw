@@ -1,10 +1,6 @@
-/// <reference types="mocha" />
-/* global describe, it */
-
-'use strict';
-
-const { expect } = require('chai');
-const {
+/// <reference types="chai-as-promised" />
+import { expect } from 'chai';
+import {
   ABRP_ENDPOINT,
   BMW_CHARGING_STATUS_KEY,
   BMW_DC_CHARGING_STATUS_KEY,
@@ -21,29 +17,40 @@ const {
   mapBmwSocTelemetry,
   normalizeVehicleTokens,
   recoverDoubleEncryptedVehicleTokens,
-} = require('./abrp');
+} from './abrp';
+
+interface FakeTask {
+  id: number;
+  at: number;
+  callback: () => void;
+  cancelled: boolean;
+}
 
 class FakeClock {
-  constructor(now) {
+  nowMs: number;
+  nextId: number;
+  tasks: FakeTask[];
+
+  constructor(now: number) {
     this.nowMs = now;
     this.nextId = 1;
     this.tasks = [];
   }
 
-  setTimeout(callback, delay) {
+  setTimeout(callback: () => void, delay: number): number {
     const task = { id: this.nextId++, at: this.nowMs + delay, callback, cancelled: false };
     this.tasks.push(task);
     return task.id;
   }
 
-  clearTimeout(id) {
+  clearTimeout(id: unknown): void {
     const task = this.tasks.find(candidate => candidate.id === id);
     if (task) {
       task.cancelled = true;
     }
   }
 
-  async tick(milliseconds) {
+  async tick(milliseconds: number): Promise<void> {
     const target = this.nowMs + milliseconds;
     while (true) {
       this.tasks.sort((left, right) => left.at - right.at || left.id - right.id);
@@ -67,7 +74,7 @@ class FakeClock {
   }
 }
 
-function bmwPayload(value, timestamp, key = BMW_SOC_PRIMARY_KEY) {
+function bmwPayload(value: unknown, timestamp: string, key = BMW_SOC_PRIMARY_KEY): Record<string, unknown> {
   return {
     [key]: {
       value,
@@ -76,7 +83,7 @@ function bmwPayload(value, timestamp, key = BMW_SOC_PRIMARY_KEY) {
   };
 }
 
-function bmwEntries(timestamp, values) {
+function bmwEntries(timestamp: string, values: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(values).map(([key, value]) => [key, { value, timestamp }]));
 }
 
@@ -208,10 +215,10 @@ describe('ABRP telemetry', () => {
   });
 
   it('builds an isolated ABRP request and validates the application status', async () => {
-    const calls = [];
-    const debugMessages = [];
+    const calls: any[] = [];
+    const debugMessages: string[] = [];
     const httpClient = {
-      async get(url, options) {
+      async get(url: string, options: any) {
         calls.push({ url, options });
         return { data: { status: 'ok', missing: 'speed' } };
       },
@@ -279,9 +286,9 @@ describe('ABRP telemetry', () => {
 
   it('limits all VINs sharing a key to safely below two requests per second', async () => {
     const clock = new FakeClock(Date.parse('2026-10-28T12:00:00.000Z'));
-    const starts = [];
+    const starts: any[] = [];
     const client = {
-      async send(token, telemetry) {
+      async send(token: string, telemetry: any) {
         starts.push({ at: clock.nowMs, token, telemetry });
         return { status: 'ok' };
       },
@@ -313,13 +320,13 @@ describe('ABRP telemetry', () => {
 
   it('sends one stale last-known SoC as a current startup seed, then requires fresh data', async () => {
     const clock = new FakeClock(Date.parse('2026-10-28T12:00:00.000Z'));
-    const starts = [];
+    const starts: any[] = [];
     const service = new AbrpTelemetryService({
       enabled: true,
       apiKey: 'shared-key',
       vehicles: [{ vin: 'VIN1', token: 'token1' }],
       client: {
-        async send(token, telemetry) {
+        async send(token: string, telemetry: any) {
           starts.push({ token, telemetry });
           return { status: 'ok' };
         },
@@ -348,13 +355,13 @@ describe('ABRP telemetry', () => {
 
   it('merges partial charging and range MQTT updates with the latest fresh SoC', async () => {
     const clock = new FakeClock(Date.parse('2026-10-28T12:00:00.000Z'));
-    const starts = [];
+    const starts: any[] = [];
     const service = new AbrpTelemetryService({
       enabled: true,
       apiKey: 'shared-key',
       vehicles: [{ vin: 'VIN1', token: 'token1' }],
       client: {
-        async send(token, telemetry) {
+        async send(token: string, telemetry: any) {
           starts.push({ token, telemetry });
           return { status: 'ok' };
         },
@@ -397,14 +404,13 @@ describe('ABRP telemetry', () => {
 
   it('coalesces an MQTT burst to the newest unsent SoC for a VIN', async () => {
     const clock = new FakeClock(Date.parse('2026-10-28T12:00:00.000Z'));
-    const starts = [];
-    /** @type {(value: unknown) => void} */
-    let releaseFirst = () => undefined;
+    const starts: any[] = [];
+    let releaseFirst: (value: unknown) => void = () => undefined;
     const firstRequest = new Promise(resolve => {
       releaseFirst = resolve;
     });
     const client = {
-      send(token, telemetry) {
+      send(token: string, telemetry: any) {
         starts.push({ at: clock.nowMs, token, telemetry });
         return starts.length === 1 ? firstRequest : Promise.resolve({ status: 'ok' });
       },
@@ -436,7 +442,7 @@ describe('ABRP telemetry', () => {
 
   it('routes retries through the same global limiter', async () => {
     const clock = new FakeClock(Date.parse('2026-10-28T12:00:00.000Z'));
-    const starts = [];
+    const starts: any[] = [];
     const client = {
       async send() {
         starts.push(clock.nowMs);
