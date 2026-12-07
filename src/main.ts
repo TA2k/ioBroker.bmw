@@ -16,7 +16,6 @@ import {
 } from './lib/abrp';
 import type {
   BmwSession,
-  ChargingHistoryParams,
   DescriptionMap,
   LastPositionMap,
   ReverseGeocodeTimerMap,
@@ -24,18 +23,17 @@ import type {
   StoredTelematicMap,
   TelematicDataMap,
   TelematicFetchError,
-  BasicDataResponse,
-  ChargingHistoryResponse,
   NominatimReverseResponse,
   StreamMessage,
   TelematicContainerResponse,
 } from './lib/types';
-import { asRequestError, errorMessage } from './lib/errors';
+import { errorMessage } from './lib/errors';
 import type { BmwAdapterHost } from './lib/adapterHost';
 import * as auth from './lib/auth';
 import * as cardataApi from './lib/cardataApi';
 import * as telematicCatalogue from './lib/telematicCatalogue';
 import * as telematicContainer from './lib/telematicContainer';
+import * as remoteApi from './lib/remoteApi';
 import * as vehicles from './lib/vehicles';
 import { API_QUOTA_LIMIT } from './lib/cardataApi';
 
@@ -858,59 +856,13 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
    * @param toDate - End date in ISO format
    * @param nextToken - Optional pagination token
    */
-  async fetchChargingHistory(
+  fetchChargingHistory(
     vin: string,
     fromDate: string,
     toDate: string,
     nextToken: string | null = null,
   ): Promise<{ data: unknown[]; totalSessions: number } | null> {
-    try {
-      const headers = {
-        Authorization: `Bearer ${this.session.access_token}`,
-        'x-version': 'v1',
-        Accept: 'application/json',
-      };
-
-      const params: ChargingHistoryParams = nextToken ? { from: fromDate, to: toDate, nextToken } : { from: fromDate, to: toDate };
-
-      this.log.debug(`Fetching charging history for ${vin} from ${fromDate} to ${toDate}${nextToken ? ` (page token: ${nextToken})` : ''}`);
-
-      const response = await this.makeCarDataApiRequest<ChargingHistoryResponse>(
-        {
-          method: 'get',
-          url: `${this.carDataApiBase}/customers/vehicles/${vin}/chargingHistory`,
-          headers: headers,
-          params: params,
-        },
-        `fetch charging history for ${vin}${nextToken ? ' (paginated)' : ''}`,
-      );
-
-      const chargingData = response.data;
-      this.log.info(`Retrieved ${chargingData.data?.length || 0} charging sessions for ${vin}`);
-
-      // If there's a next token, fetch additional pages
-      let allData = chargingData.data || [];
-      if (chargingData.next_token) {
-        this.log.debug(`Found next_token, fetching additional charging history pages...`);
-        const nextPageData = await this.fetchChargingHistory(vin, fromDate, toDate, chargingData.next_token);
-        if (nextPageData && nextPageData.data) {
-          allData = allData.concat(nextPageData.data);
-        }
-      }
-
-      return {
-        data: allData,
-        totalSessions: allData.length,
-      };
-    } catch (caught) {
-      const error = asRequestError(caught);
-      this.log.error(`Failed to fetch charging history for ${vin}: ${error.message}`);
-      if (error.response) {
-        this.log.error(`Response status: ${error.response.status}`);
-        this.log.error(`Response data: ${JSON.stringify(error.response.data)}`);
-      }
-      return null;
-    }
+    return remoteApi.fetchChargingHistory(this, vin, fromDate, toDate, nextToken);
   }
 
   /**
@@ -1117,189 +1069,8 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
    * @param vin - Vehicle VIN
    * @param buttonName - Name of the button pressed
    */
-  async handleRemoteApiCall(vin: string, buttonName: string): Promise<void> {
-    const headers = {
-      Authorization: `Bearer ${this.session.access_token}`,
-      'x-version': 'v1',
-      Accept: '*/*',
-    };
-
-    switch (buttonName) {
-      case 'fetchViaAPI': {
-        // Handle telematic data fetching
-        if (!this.containerId) {
-          this.log.warn('No container ID available, setting up telematic container first...');
-          const setupSuccess = await this.setupTelematicContainer();
-          if (!setupSuccess) {
-            throw new Error('Failed to setup telematic container');
-          }
-        }
-
-        const telematicData = await this.getTelematicContainer(vin, this.containerId);
-        if (telematicData && telematicData.telematicData) {
-          // Store telematic data and forward a fresh configured SoC to ABRP.
-          await this.processTelematicData(vin, telematicData.telematicData);
-
-          // Update lastAPIUpdate timestamp
-          await this.setState(`${vin}.lastStreamViaAPIUpdate`, new Date().toISOString(), true);
-
-          this.log.info(`Successfully fetched ${Object.keys(telematicData.telematicData).length} telematic data points for ${vin}`);
-        } else {
-          this.log.warn(`No telematic data retrieved for vehicle ${vin}`);
-        }
-        break;
-      }
-
-      case 'basicData': {
-        // Handle basicData endpoint
-        const basicResponse = await this.makeCarDataApiRequest<BasicDataResponse | undefined>(
-          {
-            method: 'get',
-            url: `${this.carDataApiBase}/customers/vehicles/${vin}/basicData`,
-            headers: headers,
-          },
-          `fetch basicData for ${vin}`,
-        );
-
-        await this.json2iob.parse(`${vin}.api.basicData`, basicResponse.data, {
-          channelName: 'Basic Information',
-          descriptions: this.description,
-          forceIndex: true,
-        });
-
-        // Update vehicle name if we got basic data
-        if (basicResponse.data) {
-          const vehicleName = `${basicResponse.data.modelName || basicResponse.data.series || vin}`.trim();
-          await this.extendObject(vin, {
-            type: 'device',
-            common: {
-              name: vehicleName,
-            },
-            native: {
-              brand: basicResponse.data.brand,
-              model: basicResponse.data.modelName,
-              series: basicResponse.data.series,
-              vin: vin,
-            },
-          });
-          this.log.info(`Updated vehicle name: ${vehicleName} (${vin})`);
-        }
-
-        this.log.info(`Successfully fetched basic data for ${vin}`);
-        break;
-      }
-
-      case 'chargingHistory': {
-        // Handle charging history endpoint with pagination
-        const now = new Date();
-        const fromDate = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000); // 30 days ago
-
-        const chargingData = await this.fetchChargingHistory(vin, fromDate.toISOString(), now.toISOString());
-        if (chargingData) {
-          const responseData = {
-            data: chargingData.data,
-            totalSessions: chargingData.totalSessions,
-            dateRange: {
-              from: fromDate.toISOString(),
-              to: now.toISOString(),
-            },
-          };
-
-          await this.json2iob.parse(`${vin}.api.chargingHistory`, responseData, {
-            channelName: 'Charging History',
-            descriptions: this.description,
-            forceIndex: true,
-          });
-
-          this.log.info(`Successfully fetched charging history for ${vin}: ${chargingData.totalSessions} sessions`);
-        } else {
-          throw new Error(`Failed to fetch charging history`);
-        }
-        break;
-      }
-
-      case 'image': {
-        // Handle vehicle image endpoint
-        //special request to receive raw image data
-        const imageResponse = await this.requestClient<Buffer | undefined>({
-          method: 'get',
-          url: `${this.carDataApiBase}/customers/vehicles/${vin}/image`,
-          headers: headers,
-          responseType: 'arraybuffer', // Important to get raw binary data
-        });
-        this.apiCalls.push(Date.now());
-        void this.setState('info.apiCallsHistory', JSON.stringify(this.apiCalls), true);
-
-        if (imageResponse.data) {
-          await this.extendObject(`${vin}.api.image`, {
-            type: 'state',
-            common: {
-              name: 'Vehicle Image',
-              type: 'string',
-              role: 'image',
-              read: true,
-              write: false,
-              desc: 'Base64 encoded vehicle image',
-            },
-            native: {},
-          });
-          //convert raw png string to base64
-          const base64Image = `data:image/png;base64,${Buffer.from(imageResponse.data).toString('base64')}`;
-          await this.setState(`${vin}.api.image`, base64Image, true);
-        }
-
-        this.log.info(`Successfully fetched vehicle image for ${vin}`);
-        break;
-      }
-
-      case 'locationBasedChargingSettings': {
-        // Handle location-based charging settings endpoint
-        const locationResponse = await this.makeCarDataApiRequest(
-          {
-            method: 'get',
-            url: `${this.carDataApiBase}/customers/vehicles/${vin}/locationBasedChargingSettings`,
-            headers: headers,
-          },
-          `fetch locationBasedChargingSettings for ${vin}`,
-        );
-
-        await this.json2iob.parse(`${vin}.api.locationBasedChargingSettings`, locationResponse.data, {
-          channelName: 'Location Based Charging Settings',
-          descriptions: this.description,
-          forceIndex: true,
-        });
-
-        this.log.info(`Successfully fetched location-based charging settings for ${vin}`);
-        break;
-      }
-
-      case 'smartMaintenanceTyreDiagnosis': {
-        // Handle smart maintenance tyre diagnosis endpoint
-        const tyreResponse = await this.makeCarDataApiRequest(
-          {
-            method: 'get',
-            url: `${this.carDataApiBase}/customers/vehicles/${vin}/smartMaintenanceTyreDiagnosis`,
-            headers: headers,
-          },
-          `fetch smartMaintenanceTyreDiagnosis for ${vin}`,
-        );
-
-        await this.json2iob.parse(`${vin}.api.smartMaintenanceTyreDiagnosis`, tyreResponse.data, {
-          channelName: 'Smart Maintenance Tyre Diagnosis',
-          descriptions: this.description,
-          forceIndex: true,
-        });
-
-        this.log.info(`Successfully fetched smart maintenance tyre diagnosis for ${vin}`);
-        break;
-      }
-
-      default:
-        this.log.warn(`Unknown remote button: ${buttonName}`);
-        break;
-    }
-
-    await this.delObjectAsync(`${vin}.lastUpdate`);
+  handleRemoteApiCall(vin: string, buttonName: string): Promise<void> {
+    return remoteApi.handleRemoteApiCall(this, vin, buttonName);
   }
 }
 
