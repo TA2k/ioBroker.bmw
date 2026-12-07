@@ -2,8 +2,6 @@
 import * as utils from '@iobroker/adapter-core';
 import axios, { type AxiosInstance, type AxiosRequestConfig, type AxiosResponse } from 'axios';
 
-import * as crypto from 'node:crypto';
-import * as qs from 'qs';
 import Json2iob from 'json2iob';
 import axiosRetry from 'axios-retry';
 import * as fs from 'node:fs';
@@ -34,7 +32,6 @@ import type {
   ChargingHistoryResponse,
   ContainerCreateResponse,
   ContainerListResponse,
-  DeviceCodeResponse,
   NominatimReverseResponse,
   StreamMessage,
   TelematicContainerResponse,
@@ -42,6 +39,7 @@ import type {
 } from './lib/types';
 import { asRequestError, errorMessage } from './lib/errors';
 import type { BmwAdapterHost } from './lib/adapterHost';
+import * as auth from './lib/auth';
 import * as cardataApi from './lib/cardataApi';
 import { API_QUOTA_LIMIT } from './lib/cardataApi';
 
@@ -657,268 +655,13 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
     }
   }
 
-  async login(): Promise<boolean> {
-    if (!this.config.clientId) {
-      this.log.error(`BMW CarData Client ID not configured! Please set up in adapter settings.`);
-      return false;
-    }
-
-    const codeVerifier = crypto.randomBytes(32).toString('base64url');
-    const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
-
-    try {
-      // Step 1: Get device code
-      this.log.debug(`Starting BMW CarData device authorization flow`);
-      this.log.debug(`Auth API Base: ${this.authApiBase}`);
-      this.log.debug(`Client ID: ${this.config.clientId}`);
-      this.log.debug(`Code Challenge: ${codeChallenge}`);
-
-      // Request the CarData scopes explicitly. Omitting 'scope' does NOT grant the full
-      // registered set as the swagger implies - BMW then returns a token without
-      // 'cardata:api:read', so every CarData call fails with CU-103 ("The token-scope is
-      // not CarData"). These four scopes match the BMW CarData portal registration and
-      // the evcc reference implementation. The granted scope is logged after the token
-      // exchange for diagnostics.
-      const requestData = {
-        client_id: this.config.clientId,
-        response_type: 'device_code',
-        scope: 'authenticate_user openid cardata:streaming:read cardata:api:read',
-        code_challenge: codeChallenge,
-        code_challenge_method: 'S256',
-      };
-      this.log.debug(`Device code request data: ${JSON.stringify(requestData)}`);
-
-      const deviceResponse = await this.requestClient<DeviceCodeResponse>({
-        method: 'post',
-        url: `${this.authApiBase}/device/code`,
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          Accept: 'application/json',
-        },
-        data: requestData,
-      })
-        .then(res => {
-          this.log.debug(`Device code response: ${JSON.stringify(res.data)}`);
-          return res;
-        })
-        .catch((caught: unknown) => {
-          const error = asRequestError(caught);
-          this.log.error(`Device code request failed: ${error.message}`);
-          this.log.debug(`Error stack: ${error.stack}`);
-          if (error.response) {
-            this.log.error(`Response status: ${error.response.status}`);
-            this.log.error(`Response headers: ${JSON.stringify(error.response.headers)}`);
-            this.log.error(`Response data: ${JSON.stringify(error.response.data)}`);
-
-            // Special handling for 400 Bad Request - likely client configuration issue
-            if (error.response.status === 400) {
-              this.log.error(`===================================================`);
-              this.log.error(`BMW CLIENT ID CONFIGURATION ERROR (400 Bad Request)`);
-              this.log.error(`===================================================`);
-              this.log.error(`This error usually means:`);
-              this.log.error(`1. CarData API access is not activated for your Client ID`);
-              this.log.error(`2. CarData Streaming is not enabled for your Client ID`);
-              this.log.error(`3. Your Client ID is invalid or has been revoked`);
-              this.log.error('');
-              this.log.error(`To fix this issue:`);
-              this.log.error(`1. Visit BMW ConnectedDrive portal: https://www.bmw.de/de-de/mybmw/vehicle-overview`);
-              this.log.error(`2. Go to CarData section`);
-              this.log.error(`3. Check if CarData API and CarData Streaming are both activated. Sometimes it needs 30s to save the selection!`);
-              this.log.error(`4. If not activated, enable both services`);
-              this.log.error(`5. If already activated, delete and recreate your Client ID`);
-              this.log.error(`6. Update the adapter configuration with the new Client ID`);
-              this.log.error(`===================================================`);
-            }
-          }
-          if (error.request) {
-            this.log.error(
-              `Request details: ${JSON.stringify({
-                method: error.request.method,
-                url: error.request.url,
-                headers: error.request._headers,
-              })}`,
-            );
-          }
-          return false; // Return false instead of throwing
-        });
-
-      if (!deviceResponse || typeof deviceResponse !== 'object') {
-        return false; // Exit if device code request failed
-      }
-
-      const { user_code, device_code, verification_uri_complete, verification_uri, expires_in, interval } = deviceResponse.data;
-      // BMW only returns verification_uri (per Device Code Flow swagger v1.6); verification_uri_complete
-      // is optional (RFC 8628) and not sent. Fall back so all cases are covered.
-      const verificationUrl = verification_uri_complete || verification_uri;
-      this.log.debug(`Device code: ${device_code}, User code: ${user_code}, Expires in: ${expires_in}s, Interval: ${interval}s`);
-
-      // Show user instructions
-      this.log.info('='.repeat(80));
-      this.log.info(`BMW CARDATA AUTHORIZATION REQUIRED`);
-      this.log.info('='.repeat(80));
-      this.log.info(`1. Visit: ${verificationUrl}`);
-      this.log.info(`2. Or visit: ${verification_uri} and enter code: ${user_code}`);
-      this.log.info(`3. Login with your BMW account and authorize`);
-      this.log.info(`4. Code expires in ${Math.floor(expires_in / 60)} minutes`);
-      this.log.info(`The adapter will automatically continue after authorization`);
-      this.log.info('='.repeat(80));
-
-      // Step 2: Poll for tokens
-      const startTime = Date.now();
-      this.log.debug(`Starting token polling, will timeout in ${expires_in}s`);
-      while (Date.now() - startTime < expires_in * 1000) {
-        this.log.debug(`Waiting ${interval}s before next token poll...`);
-        await this.sleep(interval * 1000);
-
-        try {
-          const tokenRequestData = {
-            client_id: this.config.clientId,
-            grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
-            device_code: device_code,
-            code_verifier: codeVerifier,
-          };
-          this.log.debug(`Token request data: ${JSON.stringify(tokenRequestData)}`);
-
-          const tokenResponse = await this.requestClient<BmwSession>({
-            method: 'post',
-            url: `${this.authApiBase}/token`,
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            data: qs.stringify(tokenRequestData),
-          });
-
-          // Success! Store tokens in existing session structure
-          this.session = tokenResponse.data;
-
-          // Dump the same token fields evcc extracts (gcid, id_token) plus the standard
-          // OAuth fields, so a user can diff this log line against an evcc setup. evcc logs
-          // gcid + id_token + expiry in its MQTT debug line; here we log all of them once at
-          // token exchange. Tokens are shortened to avoid leaking full credentials.
-          /**
-           * @param value - Token or field value to shorten for logs.
-           * @returns Shortened token, the original non-string value, or 'MISSING'.
-           */
-          const shorten = (value: string | number | undefined): string =>
-            typeof value === 'string' && value.length > 12 ? `${value.slice(0, 8)}...${value.slice(-4)} (len ${value.length})` : String(value || 'MISSING');
-          this.log.debug(
-            `Token (evcc-comparable): scope=${this.session.scope || 'MISSING'} token_type=${this.session.token_type || 'MISSING'} expires_in=${this.session.expires_in || 'MISSING'} gcid=${this.session.gcid || 'MISSING'} id_token=${shorten(this.session.id_token)} access_token=${shorten(this.session.access_token)} refresh_token=${shorten(this.session.refresh_token)}`,
-          );
-
-          // Log the effective granted scope. We request cardata:api:read explicitly; if
-          // BMW still does not grant it, the Client ID is not subscribed to the CarData API.
-          this.log.debug(`Token scope granted: ${this.session.scope || 'MISSING'} (token_type: ${this.session.token_type})`);
-          if (this.session.scope && !this.session.scope.includes('cardata:api:read')) {
-            this.log.warn(
-              `Token is missing the 'cardata:api:read' scope - CarData API calls (e.g. creating the telematic container) will fail. Subscribe to CarData API in the BMW portal, then delete the Client ID and re-authorize.`,
-            );
-          }
-          // MQTT streaming uses the id_token as its password; it only exists when the
-          // 'openid' scope is granted. Warn if it is missing so a broken stream is diagnosable.
-          if (!this.session.id_token) {
-            this.log.warn(`No id_token in the token response ('openid' scope not granted) - MQTT streaming will not be able to authenticate.`);
-          }
-
-          // Create BMW CarData auth objects
-          await this.extendObject('cardataauth', {
-            type: 'channel',
-            common: {
-              name: 'BMW CarData OAuth2',
-            },
-            native: {},
-          });
-          await this.extendObject('cardataauth.session', {
-            type: 'state',
-            common: {
-              name: 'OAuth2 Session',
-              type: 'string',
-              role: 'value',
-              read: true,
-              write: false,
-            },
-            native: {},
-          });
-
-          await this.setState('cardataauth.session', JSON.stringify(this.session), true);
-          void this.setState('info.connection', true, true);
-          this.log.info(`BMW CarData authorization successful!`);
-
-          // Mark this as an initial login so basicData will be fetched
-          this.initialLogin = true;
-
-          return true;
-        } catch (caught) {
-          const error = asRequestError(caught);
-          const errorCode = error.response?.data?.error;
-          const status = error.response?.status;
-          this.log.debug(`Token polling error (status ${status ?? 'n/a'}): ${errorCode || error.message}`);
-
-          // Terminal OAuth errors (RFC 8628): stop polling.
-          if (errorCode === 'expired_token') {
-            this.log.error(`Authorization code expired, please restart adapter`);
-            return false;
-          } else if (errorCode === 'access_denied') {
-            // access_denied is also returned when the CarData services are not
-            // subscribed to the Client ID, so do not blame the user exclusively.
-            this.log.error(
-              `Authorization denied by BMW (access_denied). Either you declined/cancelled the consent in the BMW portal, or the CarData services are not subscribed to this Client ID. Fix: in the BMW portal subscribe to CarData API AND CarData Streaming, then delete and recreate the Client ID and re-authorize within 5 minutes.`,
-            );
-            return false;
-          }
-
-          // Still-waiting states: keep polling. BMW returns HTTP 403 while the
-          // user has not yet completed authorization (Device Code Flow swagger v1.6),
-          // so a 403 without a terminal error code is treated as "still pending".
-          if (errorCode === 'authorization_pending' || (status === 403 && !errorCode)) {
-            this.log.debug(`Authorization still pending, continuing to poll...`);
-            continue;
-          } else if (errorCode === 'slow_down') {
-            this.log.debug(`Rate limit hit, slowing down polling...`);
-            await this.sleep(5000); // Additional delay
-            continue;
-          }
-
-          // Transient errors (5xx backend hiccups or network errors with no
-          // response) should NOT abort the flow - keep polling until the deadline.
-          // This prevents the adapter from restarting the whole device flow on a
-          // temporary BMW backend error (e.g. HTTP 500 invalid_access_token).
-          if (!error.response || (status ?? 0) >= 500) {
-            this.log.warn(
-              `Transient token polling error (status ${status ?? 'n/a'}): ${JSON.stringify(error.response?.data) || error.message} - continuing to poll`,
-            );
-            continue;
-          }
-
-          // Unknown client error (4xx): log full details and stop.
-          this.log.error(`Token request failed: ${errorCode || error.message}`);
-          if (error.response) {
-            this.log.error(`Token response status: ${status}`);
-            this.log.error(`Token response data: ${JSON.stringify(error.response.data)}`);
-          }
-          return false;
-        }
-      }
-
-      this.log.error('Authorization timed out');
-      return false;
-    } catch (caught) {
-      const error = asRequestError(caught);
-      this.log.error(`Device flow failed: ${error.message}`);
-      this.log.error(`Error stack: ${error.stack}`);
-      if (error.response) {
-        this.log.error(`Response status: ${error.response.status}`);
-        this.log.error(`Response headers: ${JSON.stringify(error.response.headers)}`);
-        this.log.error(`Response data: ${JSON.stringify(error.response.data)}`);
-      }
-      if (error.request) {
-        this.log.error(
-          `Request details: ${JSON.stringify({
-            method: error.request.method,
-            url: error.request.url,
-            headers: error.request._headers,
-          })}`,
-        );
-      }
-      return false;
-    }
+  /**
+   * Run the BMW CarData device-code authorization flow.
+   *
+   * @returns True once tokens were received and stored.
+   */
+  login(): Promise<boolean> {
+    return auth.login(this);
   }
 
   /**
@@ -1267,66 +1010,11 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
     }
   }
 
-  async refreshToken(): Promise<boolean | undefined> {
-    if (!this.session.refresh_token) {
-      this.log.error('No refresh token available, starting new device flow');
-      return await this.login();
-    }
-
-    this.log.debug(`Refreshing BMW CarData tokens`);
-    this.log.debug(`Refresh token URL: ${this.authApiBase}/token`);
-    this.log.debug(`Client ID: ${this.config.clientId}`);
-
-    const refreshData = {
-      grant_type: 'refresh_token',
-      refresh_token: this.session.refresh_token,
-      client_id: this.config.clientId,
-    };
-    this.log.debug(`Refresh request prepared (grant_type=refresh_token; credentials omitted)`);
-
-    await this.requestClient<BmwSession>({
-      method: 'post',
-      url: `${this.authApiBase}/token`,
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      data: qs.stringify(refreshData),
-    })
-      .then(res => {
-        // Store refreshed tokens (keep existing session structure). Preserve the gcid if the
-        // refresh response omits it - MQTT needs it as the username on auto-reconnect.
-        const previousGcid = this.session?.gcid;
-        this.session = res.data;
-        if (!this.session.gcid && previousGcid) {
-          this.session.gcid = previousGcid;
-        }
-        void this.setState(`cardataauth.session`, JSON.stringify(this.session), true);
-        void this.setState(`info.connection`, true, true);
-        this.log.debug(`Tokens refreshed successfully - MQTT will auto-reconnect with new credentials`);
-        this.mqtt?.options && (this.mqtt.options.password = this.session.id_token);
-        return res.data;
-      })
-      .catch(async (caught: unknown) => {
-        const error = asRequestError(caught);
-        // Log complete error object first (passed unchanged, the logger stringifies it)
-        this.log.error(error as unknown as string);
-
-        // HTTP response errors - check status code
-        if (error.response) {
-          this.log.error(`Response status: ${JSON.stringify(error.response.data)}`);
-          const status = error.response.status;
-          if (status >= 400 && status < 500) {
-            // 4xx errors indicate authentication problems - reset needed
-            this.log.error(`Token refresh failed with HTTP ${status} auth error - starting new device flow`);
-            void this.setState(`info.connection`, false, true);
-            return await this.login();
-          }
-        }
-
-        this.log.warn(`Token refresh failed, will retry on next refresh cycle. You can also delete bmw.0.cardataauth.session state to force re-login.`);
-        void this.setState(`info.connection`, false, true);
-        return;
-      });
+  /**
+   * Refresh the BMW CarData tokens; starts a new login on auth errors.
+   */
+  refreshToken(): Promise<boolean | undefined> {
+    return auth.refreshToken(this);
   }
 
   /**
