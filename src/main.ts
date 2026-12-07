@@ -23,7 +23,6 @@ import type {
   StoredTelematicMap,
   TelematicDataMap,
   TelematicFetchError,
-  NominatimReverseResponse,
   TelematicContainerResponse,
 } from './lib/types';
 import { errorMessage } from './lib/errors';
@@ -34,6 +33,7 @@ import * as telematicCatalogue from './lib/telematicCatalogue';
 import * as telematicContainer from './lib/telematicContainer';
 import * as remoteApi from './lib/remoteApi';
 import * as mqttStream from './lib/mqttStream';
+import * as geocode from './lib/geocode';
 import * as vehicles from './lib/vehicles';
 import { API_QUOTA_LIMIT } from './lib/cardataApi';
 
@@ -654,24 +654,7 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
    * @param data - The data object containing telematic data
    */
   checkPositionFromData(vin: string, data: TelematicDataMap): void {
-    if (!this.config.reverseGeocode) {
-      return;
-    }
-
-    const latKey = 'vehicle.cabin.infotainment.navigation.currentLocation.latitude';
-    const lonKey = 'vehicle.cabin.infotainment.navigation.currentLocation.longitude';
-
-    const latData = data[latKey];
-    const lonData = data[lonKey];
-
-    if (latData?.value != null && lonData?.value != null) {
-      const latitude = parseFloat(latData.value as string);
-      const longitude = parseFloat(lonData.value as string);
-
-      if (!isNaN(latitude) && !isNaN(longitude)) {
-        this.checkAndTriggerReverseGeocode(vin, latitude, longitude);
-      }
-    }
+    geocode.checkPositionFromData(this, vin, data);
   }
 
   /**
@@ -731,60 +714,8 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
    * @param longitude - The longitude value
    * @param vin - The vehicle VIN
    */
-  async reversePosition(latitude: number, longitude: number, vin: string): Promise<void> {
-    this.log.debug(`Reverse geocoding for ${vin}: ${latitude}, ${longitude}`);
-
-    try {
-      const response = await axios.get<NominatimReverseResponse | undefined>('https://nominatim.openstreetmap.org/reverse', {
-        params: { lat: latitude, lon: longitude, format: 'json', zoom: 18 },
-        headers: { 'User-Agent': 'ioBroker/bmw-adapter' },
-        timeout: 10000,
-      });
-
-      const body = response.data;
-      if (!body?.display_name) {
-        this.log.debug(`No address found for ${latitude}, ${longitude}`);
-        return;
-      }
-
-      const address = body.address || {};
-      const road = address.road || address.street || '';
-      const number = address.house_number || '';
-      const postcode = address.postcode || '';
-      const city = address.city || address.town || address.village || address.municipality || '';
-      const country = address.country || '';
-
-      let fullAddress = road;
-      if (number) {
-        fullAddress += ` ${number}`;
-      }
-      if (city) {
-        fullAddress += `, ${postcode ? `${postcode} ` : ''}${city}`;
-      }
-      if (country) {
-        fullAddress += `, ${country}`;
-      }
-
-      // Store address data using json2iob
-      await this.json2iob.parse(
-        `${vin}.position.address`,
-        {
-          displayName: fullAddress,
-          road: road,
-          house_number: number,
-          postcode: postcode,
-          city: city,
-          country: country,
-          latitude: latitude,
-          longitude: longitude,
-        },
-        { channelName: 'Reverse Geocoded Address' },
-      );
-
-      this.log.info(`Address updated for ${vin}: ${fullAddress}`);
-    } catch (error) {
-      this.log.error(`Reverse geocoding failed: ${errorMessage(error)}`);
-    }
+  reversePosition(latitude: number, longitude: number, vin: string): Promise<void> {
+    return geocode.reversePosition(this, latitude, longitude, vin);
   }
 
   /**
@@ -796,33 +727,7 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
    * @param longitude - Current longitude
    */
   checkAndTriggerReverseGeocode(vin: string, latitude: number, longitude: number): void {
-    if (!this.config.reverseGeocode) {
-      return;
-    }
-
-    const DEBOUNCE_MS = 30000; // 30 seconds
-    const lastPos = this.lastPosition[vin];
-
-    // Check if position has changed
-    const positionChanged = !lastPos || lastPos.lat !== latitude || lastPos.lon !== longitude;
-
-    if (positionChanged) {
-      // Position changed - update tracking and reset timer
-      this.lastPosition[vin] = { lat: latitude, lon: longitude };
-
-      // Clear existing timer
-      if (this.reverseGeocodeTimers[vin]) {
-        clearTimeout(this.reverseGeocodeTimers[vin]);
-      }
-
-      // Set new debounce timer
-      this.reverseGeocodeTimers[vin] = this.setTimeout(() => {
-        this.log.debug(`Position stable for 30s, triggering reverse geocode for ${vin}`);
-        void this.reversePosition(latitude, longitude, vin);
-      }, DEBOUNCE_MS);
-
-      this.log.debug(`Position changed for ${vin}, debounce timer reset`);
-    }
+    geocode.checkAndTriggerReverseGeocode(this, vin, latitude, longitude);
   }
 
   /**
