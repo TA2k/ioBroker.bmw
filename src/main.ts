@@ -41,15 +41,13 @@ import type {
   VehicleMapping,
 } from './lib/types';
 import { asRequestError, errorMessage } from './lib/errors';
+import type { BmwAdapterHost } from './lib/adapterHost';
+import * as cardataApi from './lib/cardataApi';
+import { API_QUOTA_LIMIT } from './lib/cardataApi';
 
 /** Path of the BMW telematic catalogue; it ships in the package root, next to build/ and src/. */
 const TELEMATIC_JSON_PATH = path.join(__dirname, '..', 'telematic.json');
 
-// BMW CarData API quota limit (calls per 24 hours)
-const API_QUOTA_LIMIT = 50;
-// BMW does not expose the exact rolling reset time after CU-429. Avoid hammering
-// the REST API for one hour; MQTT and OAuth token refresh remain unaffected.
-const BMW_QUOTA_COOLDOWN_MS = 60 * 60 * 1000;
 // Delay before performing a single early vehicle discovery retry when startup discovery fails.
 const DISCOVERY_RETRY_DELAY_MS = 60 * 1000;
 
@@ -159,7 +157,7 @@ const REDUCED_TELEMATIC_KEYS = [
   'vehicle.vehicleIdentification.basicVehicleData',
 ];
 
-class Bmw extends utils.Adapter {
+class Bmw extends utils.Adapter implements BmwAdapterHost {
   // BMW CarData API endpoints
   carDataApiBase = 'https://api-cardata.bmwgroup.com';
   authApiBase = 'https://customer.bmwgroup.com/gcdm/oauth';
@@ -1164,25 +1162,7 @@ class Bmw extends utils.Adapter {
    * @returns Current quota usage.
    */
   updateQuotaStates(): { used: number; remaining: number } {
-    const now = Date.now();
-    if (!this.apiCalls) {
-      this.apiCalls = [];
-    }
-
-    // Remove calls older than 24h
-    const originalLength = this.apiCalls.length;
-    this.apiCalls = this.apiCalls.filter(time => now - time < 24 * 60 * 60 * 1000);
-
-    // Save history if calls were removed due to expiration
-    if (this.apiCalls.length !== originalLength) {
-      void this.setState('info.apiCallsHistory', JSON.stringify(this.apiCalls), true);
-    }
-
-    const used = this.apiCalls.length;
-    const remaining = API_QUOTA_LIMIT - used;
-    // Quota states removed - using only apiCallsHistory for persistence
-
-    return { used, remaining };
+    return cardataApi.updateQuotaStates(this);
   }
 
   /**
@@ -1191,23 +1171,7 @@ class Bmw extends utils.Adapter {
    * @returns True if the call was recorded, false if the quota is already exhausted.
    */
   checkQuota(): boolean {
-    const { used, remaining } = this.updateQuotaStates();
-
-    if (remaining > 0) {
-      this.apiCalls.push(Date.now());
-
-      // Keep only the last API_QUOTA_LIMIT API calls (or 24h, whichever is more restrictive)
-      if (this.apiCalls.length > API_QUOTA_LIMIT) {
-        this.apiCalls = this.apiCalls.slice(-API_QUOTA_LIMIT);
-      }
-
-      // Save API calls history for persistence
-      void this.setState('info.apiCallsHistory', JSON.stringify(this.apiCalls), true);
-      return true;
-    }
-
-    this.log.warn(`API quota for api data exhausted: ${used}/${API_QUOTA_LIMIT} calls used in last 24h. Stream data still working.`);
-    return false;
+    return cardataApi.checkQuota(this);
   }
 
   /**
@@ -1217,56 +1181,8 @@ class Bmw extends utils.Adapter {
    * @param [operationName] - Name of the operation for logging
    * @returns The axios response for the CarData call.
    */
-  async makeCarDataApiRequest<T = unknown>(requestConfig: AxiosRequestConfig, operationName = 'API request'): Promise<AxiosResponse<T>> {
-    const now = Date.now();
-    if (this.carDataQuotaBlockedUntil > now) {
-      const remainingMinutes = Math.max(1, Math.ceil((this.carDataQuotaBlockedUntil - now) / 60000));
-      this.log.debug(`Skipping ${operationName}: BMW reported CU-429; retry allowed in about ${remainingMinutes} minute(s)`);
-      const blockedError = Object.assign(new Error('BMW CarData quota exhausted (CU-429)'), {
-        code: 'BMW_CU_429_COOLDOWN',
-      });
-      throw blockedError;
-    }
-
-    try {
-      // Check quota and warn if exhausted, but continue anyway.
-      // Only record the call once an HTTP response (success or error response) arrives
-      // so offline/DNS errors (e.g. EAI_AGAIN, ECONNREFUSED) do not burn quota.
-      const { remaining } = this.updateQuotaStates();
-      const quotaAvailable = remaining > 0;
-      if (!quotaAvailable) {
-        this.log.warn(`API quota exhausted for ${operationName} - continuing anyway`);
-      }
-
-      // Make the API request
-      const response = await this.requestClient<T>(requestConfig);
-      this.checkQuota();
-
-      if (quotaAvailable) {
-        this.log.debug(`✓ ${operationName} completed successfully`);
-      } else {
-        this.log.debug(`✓ ${operationName} completed successfully (over quota)`);
-      }
-
-      return response;
-    } catch (caught) {
-      const error = asRequestError(caught);
-      if (error.response) {
-        this.checkQuota();
-      }
-      const responseData = error.response?.data;
-      if (responseData?.exveErrorId === 'CU-429') {
-        this.carDataQuotaBlockedUntil = Date.now() + BMW_QUOTA_COOLDOWN_MS;
-        await this.setStateAsync('info.carDataQuotaBlockedUntil', new Date(this.carDataQuotaBlockedUntil).toISOString(), true);
-        this.log.warn('BMW CarData reported CU-429. Further REST requests are paused for one hour; MQTT streaming continues.');
-      }
-      this.log.error(`${operationName} failed: ${error.message}`);
-      if (error.response) {
-        this.log.error(`Response status: ${error.response.status}`);
-        this.log.error(`Response data: ${JSON.stringify(error.response.data)}`);
-      }
-      throw error; // Re-throw to maintain existing error handling
-    }
+  makeCarDataApiRequest<T = unknown>(requestConfig: AxiosRequestConfig, operationName = 'API request'): Promise<AxiosResponse<T>> {
+    return cardataApi.makeCarDataApiRequest<T>(this, requestConfig, operationName);
   }
 
   /**
