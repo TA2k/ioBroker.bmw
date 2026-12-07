@@ -35,7 +35,7 @@ jobs:
                   # Uncomment the following line if your adapter cannot be installed using 'npm ci'
                   # install-command: npm install
                   # install-command: npm install --legacy-peer-deps
-                  # type-checking: true
+                  type-checking: true
                   lint: true
 
     # Runs adapter tests on all supported node versions and OSes
@@ -57,7 +57,7 @@ jobs:
                   # Uncomment the following line if your adapter cannot be installed using 'npm ci'
                   # install-command: npm install
                   # install-command: npm install --legacy-peer-deps
-                  # build: true
+                  build: true
 
     deploy:
         # Deploys the final package to NPM
