@@ -4,8 +4,6 @@ import axios, { type AxiosInstance, type AxiosRequestConfig, type AxiosResponse 
 
 import Json2iob from 'json2iob';
 import axiosRetry from 'axios-retry';
-import * as fs from 'node:fs';
-import * as path from 'node:path';
 import * as mqtt from 'mqtt';
 import {
   BMW_AUX_KEYS,
@@ -17,7 +15,6 @@ import {
   type AbrpStatusEvent,
 } from './lib/abrp';
 import type {
-  BmwContainer,
   BmwSession,
   ChargingHistoryParams,
   DescriptionMap,
@@ -25,13 +22,10 @@ import type {
   ReverseGeocodeTimerMap,
   StatesMap,
   StoredTelematicMap,
-  TelematicCatalogueItem,
   TelematicDataMap,
   TelematicFetchError,
   BasicDataResponse,
   ChargingHistoryResponse,
-  ContainerCreateResponse,
-  ContainerListResponse,
   NominatimReverseResponse,
   StreamMessage,
   TelematicContainerResponse,
@@ -40,120 +34,13 @@ import { asRequestError, errorMessage } from './lib/errors';
 import type { BmwAdapterHost } from './lib/adapterHost';
 import * as auth from './lib/auth';
 import * as cardataApi from './lib/cardataApi';
+import * as telematicCatalogue from './lib/telematicCatalogue';
+import * as telematicContainer from './lib/telematicContainer';
 import * as vehicles from './lib/vehicles';
 import { API_QUOTA_LIMIT } from './lib/cardataApi';
 
-/** Path of the BMW telematic catalogue; it ships in the package root, next to build/ and src/. */
-const TELEMATIC_JSON_PATH = path.join(__dirname, '..', 'telematic.json');
-
 // Delay before performing a single early vehicle discovery retry when startup discovery fails.
 const DISCOVERY_RETRY_DELAY_MS = 60 * 1000;
-
-// Version marker embedded in every container's purpose. The container list endpoint
-// returns name and purpose but NOT technicalDescriptors, so the descriptor set of an
-// existing container cannot be read back. We tag the purpose with this version (evcc
-// uses the same name+purpose pattern) and bump it whenever the descriptor set changes.
-// On startup any stored container whose purpose lacks the current marker is deleted and
-// recreated, so existing users migrate to the current key set. Bump this on every change
-// to the container descriptors.
-const TELEMATIC_CONTAINER_VERSION = 'v5';
-
-// Reduced set of telematic keys used when the "reducedContainer" option is enabled
-// or as an automatic fallback when BMW refuses the full catalogue container with
-// HTTP 403 (CU-403). Starts from the EV keys the evcc project uses successfully and
-// adds elementary status data (doors, windows, locks, tyres, fuel, mileage, ignition,
-// location, service) so combustion and general vehicle status are covered too.
-// All keys verified against telematic.json.
-const REDUCED_TELEMATIC_KEYS = [
-  // Charging / high-voltage battery (EV)
-  'vehicle.body.chargingPort.status',
-  'vehicle.body.chargingPort.dcStatus',
-  'vehicle.body.chargingPort.combinedStatus',
-  'vehicle.cabin.hvac.preconditioning.status.comfortState',
-  'vehicle.cabin.infotainment.displayUnit.distance',
-  'vehicle.cabin.infotainment.hmi.distanceUnit',
-  'vehicle.drivetrain.batteryManagement.header',
-  'vehicle.drivetrain.electricEngine.charging.hvStatus',
-  'vehicle.drivetrain.electricEngine.charging.status',
-  'vehicle.drivetrain.electricEngine.charging.timeRemaining',
-  'vehicle.drivetrain.electricEngine.kombiRemainingElectricRange',
-  'vehicle.powertrain.electric.battery.stateOfCharge.displayed',
-  'vehicle.powertrain.electric.battery.stateOfCharge.target',
-  'vehicle.vehicle.preConditioning.activity',
-  // Range / mileage / fuel (EV + combustion)
-  'vehicle.drivetrain.lastRemainingRange',
-  'vehicle.cabin.infotainment.navigation.remainingRange',
-  'vehicle.vehicle.travelledDistance',
-  'vehicle.drivetrain.fuelSystem.level',
-  'vehicle.drivetrain.fuelSystem.remainingFuel',
-  'vehicle.drivetrain.engine.isIgnitionOn',
-  // Location
-  'vehicle.cabin.infotainment.navigation.currentLocation.latitude',
-  'vehicle.cabin.infotainment.navigation.currentLocation.longitude',
-  'vehicle.cabin.infotainment.navigation.currentLocation.altitude',
-  'vehicle.cabin.infotainment.navigation.currentLocation.heading',
-  // Doors
-  'vehicle.cabin.door.status',
-  'vehicle.cabin.door.row1.driver.isOpen',
-  'vehicle.cabin.door.row1.passenger.isOpen',
-  'vehicle.cabin.door.row2.driver.isOpen',
-  'vehicle.cabin.door.row2.passenger.isOpen',
-  // Windows
-  'vehicle.cabin.window.row1.driver.status',
-  'vehicle.cabin.window.row1.passenger.status',
-  'vehicle.cabin.window.row2.driver.status',
-  'vehicle.cabin.window.row2.passenger.status',
-  // Trunk / hood / lights
-  'vehicle.body.trunk.isOpen',
-  'vehicle.body.trunk.isLocked',
-  'vehicle.body.hood.isOpen',
-  'vehicle.body.lights.isRunningOn',
-  // Tyre pressure + temperature (all four wheels)
-  'vehicle.chassis.axle.row1.wheel.left.tire.pressure',
-  'vehicle.chassis.axle.row1.wheel.right.tire.pressure',
-  'vehicle.chassis.axle.row2.wheel.left.tire.pressure',
-  'vehicle.chassis.axle.row2.wheel.right.tire.pressure',
-  'vehicle.chassis.axle.row1.wheel.left.tire.temperature',
-  'vehicle.chassis.axle.row1.wheel.right.tire.temperature',
-  'vehicle.chassis.axle.row2.wheel.left.tire.temperature',
-  'vehicle.chassis.axle.row2.wheel.right.tire.temperature',
-  // Service / security
-  'vehicle.status.serviceDistance.next',
-  'vehicle.status.serviceTime.inspectionDateLegal',
-  'vehicle.vehicle.antiTheftAlarmSystem.alarm.armStatus',
-  'vehicle.channel.teleservice.status',
-  'vehicle.vehicle.antiTheftAlarmSystem.alarm.isOn',
-  // General driving / status
-  'vehicle.vehicle.deepSleepModeActive',
-  'vehicle.drivetrain.totalRemainingRange',
-  // Detailed charging / HV battery (mirrors the bmw-cardata-ha HV_BATTERY set)
-  'vehicle.drivetrain.electricEngine.charging.acAmpere',
-  'vehicle.drivetrain.electricEngine.charging.acVoltage',
-  'vehicle.drivetrain.electricEngine.charging.level',
-  'vehicle.drivetrain.electricEngine.charging.method',
-  'vehicle.drivetrain.electricEngine.charging.phaseNumber',
-  'vehicle.drivetrain.electricEngine.charging.profile.mode',
-  'vehicle.drivetrain.electricEngine.charging.timeToFullyCharged',
-  'vehicle.drivetrain.electricEngine.charging.lastChargingReason',
-  'vehicle.drivetrain.electricEngine.charging.lastChargingResult',
-  'vehicle.drivetrain.electricEngine.charging.reasonChargingEnd',
-  'vehicle.drivetrain.electricEngine.remainingElectricRange',
-  'vehicle.drivetrain.batteryManagement.batterySizeMax',
-  'vehicle.drivetrain.batteryManagement.maxEnergy',
-  'vehicle.powertrain.electric.battery.charging.acLimit.selected',
-  'vehicle.powertrain.electric.battery.charging.power',
-  'vehicle.powertrain.electric.battery.stateOfHealth.displayed',
-  'vehicle.powertrain.electric.battery.preconditioning.automaticMode.statusFeedback',
-  'vehicle.powertrain.electric.battery.preconditioning.manualMode.statusFeedback',
-  'vehicle.powertrain.tractionBattery.charging.port.anyPosition.flap.isOpen',
-  'vehicle.powertrain.tractionBattery.charging.port.anyPosition.isPlugged',
-  'vehicle.body.chargingPort.lockedStatus',
-  'vehicle.body.chargingPort.plugEventId',
-  'vehicle.trip.segment.end.drivetrain.batteryManagement.hvSoc',
-  'vehicle.trip.segment.accumulated.drivetrain.electricEngine.recuperationTotal',
-  'vehicle.vehicle.avgAuxPower',
-  'vehicle.vehicleIdentification.basicVehicleData',
-];
 
 class Bmw extends utils.Adapter implements BmwAdapterHost {
   // BMW CarData API endpoints
@@ -715,22 +602,7 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
    * Initialize descriptions and states from telematic.json
    */
   initializeTelematicData(): void {
-    try {
-      const telematicData = JSON.parse(fs.readFileSync(TELEMATIC_JSON_PATH, 'utf8')) as TelematicCatalogueItem[];
-
-      telematicData.forEach((item: TelematicCatalogueItem) => {
-        if (item.technical_identifier && item.cardata_element) {
-          this.description[item.technical_identifier] = item.cardata_element;
-          if (Array.isArray(item.typical_value_range)) {
-            this.states[item.technical_identifier] = item.typical_value_range;
-          }
-        }
-      });
-
-      this.log.info(`Initialized ${Object.keys(this.description).length} descriptions, ${Object.keys(this.states).length} states`);
-    } catch (error) {
-      this.log.error(`Error initializing telematic data: ${errorMessage(error)}`);
-    }
+    telematicCatalogue.initializeTelematicData(this);
   }
 
   /**
@@ -955,60 +827,8 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
   /**
    * Clean up existing containers that start with "ioBroker"
    */
-  async cleanupAllContainers(): Promise<boolean> {
-    try {
-      const headers = {
-        Authorization: `Bearer ${this.session.access_token}`,
-        'x-version': 'v1',
-        Accept: 'application/json',
-      };
-
-      this.log.info(`Cleaning up existing ioBroker containers...`);
-
-      // Get all existing containers
-      const response = await this.makeCarDataApiRequest<ContainerListResponse>(
-        {
-          method: 'get',
-          url: `${this.carDataApiBase}/customers/containers`,
-          headers: headers,
-        },
-        'list containers',
-      );
-
-      const containers: BmwContainer[] = response.data.containers || [];
-      // DELETED containers are already gone (they only linger in the list until BMW purges
-      // them after 29 days); re-deleting them wastes API calls against the daily quota.
-      const ioBrokerContainers = containers.filter((container: BmwContainer) => container.state !== 'DELETED');
-
-      this.log.info(`Found ${containers.length} total containers, ${ioBrokerContainers.length} to delete`);
-
-      // Delete only ioBroker containers
-      for (const container of ioBrokerContainers) {
-        try {
-          await this.makeCarDataApiRequest(
-            {
-              method: 'delete',
-              url: `${this.carDataApiBase}/customers/containers/${container.containerId}`,
-              headers: headers,
-            },
-            `delete container ${container.containerId}`,
-          );
-          this.log.debug(`Deleted ioBroker container: ${container.containerId} (${container.name})`);
-        } catch (error) {
-          this.log.warn(`Failed to delete container ${container.containerId}: ${errorMessage(error)}`);
-        }
-      }
-
-      this.log.info(`Container cleanup completed - deleted ${ioBrokerContainers.length} ioBroker containers`);
-      return true;
-    } catch (caught) {
-      const error = asRequestError(caught);
-      this.log.error(`Failed to cleanup containers: ${error.message}`);
-      if (error.response) {
-        this.log.error(`Response: ${JSON.stringify(error.response.data)}`);
-      }
-      return false;
-    }
+  cleanupAllContainers(): Promise<boolean> {
+    return telematicContainer.cleanupAllContainers(this);
   }
 
   /**
@@ -1016,371 +836,8 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
    * telematic.json, or a reduced curated set when config.reducedContainer is enabled
    * (in which case all existing containers are deleted first).
    */
-  async createTelematicContainer(): Promise<boolean> {
-    try {
-      const reducedContainer = this.config.reducedContainer === true;
-
-      const headers = {
-        Authorization: `Bearer ${this.session.access_token}`,
-        'x-version': 'v1',
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-      };
-
-      // In reduced mode, always start clean: delete all existing containers and
-      // create a fresh reduced container. This avoids reusing a previously created
-      // full container and frees up the 10-container limit.
-      if (reducedContainer) {
-        this.log.info(`Reduced container mode enabled - deleting all existing containers before creating a reduced one`);
-        await this.cleanupAllContainers();
-        await this.delObjectAsync('containerInfo.containerId').catch(() => {});
-        this.containerId = null;
-      }
-
-      // Check if we already have a stored container ID (skipped in reduced mode)
-      const storedContainerId = reducedContainer ? null : await this.getStateAsync('containerInfo.containerId');
-      if (storedContainerId && storedContainerId.val) {
-        this.containerId = storedContainerId.val as string;
-        this.log.info(`Using existing container ID: ${this.containerId}`);
-
-        // Inspect the stored container against the account's container list. This logs
-        // details (name, state, purpose/version/type) for diagnostics and replaces only an
-        // outdated reduced container or a non-ACTIVE one; full containers are kept untouched.
-        // Non-fatal: on any error we just skip the check.
-        try {
-          const listResponse = await this.makeCarDataApiRequest<ContainerListResponse>(
-            {
-              method: 'get',
-              url: `${this.carDataApiBase}/customers/containers`,
-              headers: headers,
-            },
-            'list containers',
-          );
-          const existingContainers: BmwContainer[] = listResponse.data?.containers || [];
-          const activeCount = existingContainers.filter((container: BmwContainer) => container.state === 'ACTIVE').length;
-          this.log.debug(`Account has ${existingContainers.length}/10 containers (${activeCount} ACTIVE)`);
-          for (const container of existingContainers) {
-            const marker = container.containerId === this.containerId ? ' <- active' : '';
-            this.log.debug(`Container ${container.containerId} state=${container.state} name=${container.name} purpose=${container.purpose}${marker}`);
-          }
-
-          const activeContainer = existingContainers.find((container: BmwContainer) => container.containerId === this.containerId);
-          if (activeContainer) {
-            // The list endpoint returns name and purpose but NOT technicalDescriptors, so the
-            // key set of an existing container cannot be read back (evcc confirms this). We
-            // identify outdated containers by the version marker we wrote into their purpose:
-            // any container missing the current marker predates the current descriptor set
-            // (e.g. the old full-catalogue container that BMW now rejects on retrieval with
-            // CU-400) and is deleted and recreated. Containers that are no longer ACTIVE are
-            // replaced too.
-            const purpose = activeContainer.purpose || '';
-            const isCurrentVersion = purpose.includes(`[${TELEMATIC_CONTAINER_VERSION}]`);
-            const isReducedContainer = /reduced container/i.test(purpose);
-            this.log.info(
-              `Active container ${this.containerId}: state=${activeContainer.state} version=${isCurrentVersion ? TELEMATIC_CONTAINER_VERSION : 'older'} type=${isReducedContainer ? 'reduced' : 'full'} name=${activeContainer.name}`,
-            );
-
-            const replaceDead = activeContainer.state !== 'ACTIVE';
-            const replaceOutdated = !isCurrentVersion;
-            if (replaceDead || replaceOutdated) {
-              this.log.warn(
-                `Replacing container ${this.containerId}: ${replaceDead ? `state=${activeContainer.state} (not ACTIVE)` : `outdated (missing ${TELEMATIC_CONTAINER_VERSION} marker)`}. Deleting and creating a new one.`,
-              );
-              try {
-                await this.makeCarDataApiRequest(
-                  {
-                    method: 'delete',
-                    url: `${this.carDataApiBase}/customers/containers/${this.containerId}`,
-                    headers: headers,
-                  },
-                  `delete outdated container ${this.containerId}`,
-                );
-              } catch (deleteError) {
-                this.log.warn(`Failed to delete outdated container ${this.containerId}: ${errorMessage(deleteError)}`);
-              }
-              await this.delObjectAsync('containerInfo.containerId').catch(() => {});
-              this.containerId = null;
-            }
-          } else {
-            this.log.warn(`Stored container ID ${this.containerId} not found in the account container list - will recreate`);
-            await this.delObjectAsync('containerInfo.containerId').catch(() => {});
-            this.containerId = null;
-          }
-        } catch (inspectError) {
-          this.log.debug(`Could not inspect stored container: ${errorMessage(inspectError)}`);
-        }
-      }
-
-      if (this.containerId) {
-        // Test if the existing container is still valid by attempting real telematic data fetching
-        try {
-          // Container exists, now test with real telematic data fetching if we have vehicles
-          if (this.vinArray && this.vinArray.length > 0) {
-            this.log.debug(`Testing container ${this.containerId} with real telematic data fetch`);
-
-            // Try to validate container by fetching data for any available vehicle
-            let containerValid = false;
-            for (const vin of this.vinArray) {
-              // Once validated, only additional ABRP vehicles still need a startup value.
-              if (containerValid && !this.abrp?.hasVehicle(vin)) {
-                continue;
-              }
-              try {
-                const telematicData = await this.getTelematicContainer(vin, this.containerId);
-                if (telematicData && telematicData.telematicData) {
-                  // Store validation data and forward a fresh configured SoC to ABRP.
-                  await this.processTelematicData(vin, telematicData.telematicData);
-
-                  // Update lastAPIUpdate timestamp
-                  await this.setState(`${vin}.lastStreamViaAPIUpdate`, new Date().toISOString(), true);
-
-                  this.log.info(`Existing container is valid and working - retrieved ${Object.keys(telematicData.telematicData).length} telematic data points`);
-                  containerValid = true;
-                }
-              } catch (vinError) {
-                this.log.debug(`Container validation failed for ${vin}: ${errorMessage(vinError)}`);
-                // Continue testing with other vehicles
-              }
-            }
-
-            if (containerValid) {
-              return true;
-            }
-            // Retrieval failed for every VIN. The container was just confirmed ACTIVE and
-            // current in the account list above, so a failed fetch does not by itself mean
-            // the container is broken. Only CU-105 means the containerId is genuinely
-            // invalid; any other failure (notably the server-side CU-400 "Bad request" BMW
-            // returns on the retrieval endpoint) is treated as transient. In that case the
-            // ACTIVE container is preserved and periodic polling retries, instead of deleting
-            // and recreating it every restart against the daily request and 10-container limits.
-            const fetchError = this.telematicFetchError;
-            if (fetchError && fetchError.exveErrorId === 'CU-105') {
-              this.log.warn(`Container ${this.containerId} rejected with CU-105 (no longer valid), will recreate`);
-            } else {
-              const code = fetchError && fetchError.exveErrorId ? ` (${fetchError.exveErrorId})` : '';
-              this.log.warn(
-                `Container ${this.containerId} is ACTIVE but telematic retrieval is currently failing${code}. Keeping the existing container; periodic polling will retry.`,
-              );
-              return true;
-            }
-          } else {
-            this.log.info(`Existing container exists, reusing it (no vehicles available for telematic test)`);
-            return true;
-          }
-        } catch (validationError) {
-          this.log.warn(`Existing container ID ${this.containerId} validation failed: ${errorMessage(validationError)}`);
-          this.log.info(`Will create a new container`);
-        }
-      }
-
-      // List existing containers before creating a new one. BMW allows a maximum of
-      // 10 containers per user (CU-124); at the limit, creation fails. Logging the
-      // current containers also helps diagnose CU-403 issues. Skipped in reduced mode
-      // because all containers were already deleted above.
-      if (!reducedContainer) {
-        try {
-          const listResponse = await this.makeCarDataApiRequest<ContainerListResponse>(
-            {
-              method: 'get',
-              url: `${this.carDataApiBase}/customers/containers`,
-              headers: headers,
-            },
-            'list containers',
-          );
-          const existingContainers: BmwContainer[] = listResponse.data?.containers || [];
-          const activeCount = existingContainers.filter((container: BmwContainer) => container.state === 'ACTIVE').length;
-          this.log.info(`Found ${existingContainers.length}/10 existing containers (${activeCount} ACTIVE) before creating a new one`);
-          for (const container of existingContainers) {
-            this.log.debug(`Existing container: ${container.containerId} state=${container.state} name=${container.name}`);
-          }
-          // BMW's 10-container limit (CU-124) counts only ACTIVE containers; DELETED/INACTIVE
-          // ones linger in the list for 29 days but do not block creation, so only the ACTIVE
-          // count gates the cleanup.
-          if (activeCount >= 10) {
-            this.log.warn(`Container limit (10) reached. Cleaning up existing containers before creating a new one.`);
-            await this.cleanupAllContainers();
-          }
-        } catch (listError) {
-          // Non-fatal: continue to creation, which will surface the real error.
-          this.log.warn(`Could not list existing containers before creation: ${errorMessage(listError)}`);
-        }
-      }
-
-      // Read telematic.json file
-      const telematicPath = TELEMATIC_JSON_PATH;
-
-      if (!fs.existsSync(telematicPath)) {
-        this.log.error(`telematic.json file not found`);
-        return false;
-      }
-
-      const telematicData = JSON.parse(fs.readFileSync(telematicPath, 'utf8')) as TelematicCatalogueItem[];
-
-      // Container descriptor set. Seven catalogue keys are documented as not retrievable
-      // via the telematicData endpoint (they return via dedicated endpoints or the BASIC_DATA
-      // endpoint); including them in the container is harmless (they return null) but adds
-      // nothing, so they are excluded. All other 287 catalogue keys create and retrieve
-      // cleanly and carry both streaming and non-streaming values (e.g. charging.level).
-      const NON_RETRIEVABLE_KEYS = [
-        'vehicle.look.image',
-        'vehicle.powertrain.electric.battery.charging.history.sessionsList',
-        'vehicle.powertrain.electric.battery.charging.settingsList',
-        'vehicle.chassis.axle.wheel.tire.diagnosis',
-        'vehicle.vehicleIdentification.basicVehicleData',
-        'vehicle.sim.status',
-        'vehicle.vehicleIdentification.connectedDriveContractList',
-      ];
-      const fullDescriptors = telematicData
-        .map(item => item.technical_identifier)
-        .filter((identifier): identifier is string => !!identifier && !NON_RETRIEVABLE_KEYS.includes(identifier));
-      const streamingDescriptors = telematicData
-        .filter(item => !!(item.streaming_capable && item.technical_identifier))
-        // the filter above guarantees a technical identifier
-        .map(item => item.technical_identifier as string);
-
-      // POST a new container with the given descriptors and return the API response so the
-      // caller can persist the containerId.
-      /**
-       * @param descriptors - Technical identifiers to include in the container.
-       * @param label - Purpose label written into the container.
-       * @returns The axios response of the container create call.
-       */
-      const postContainer = (descriptors: string[], label: string): Promise<AxiosResponse<ContainerCreateResponse>> =>
-        this.makeCarDataApiRequest<ContainerCreateResponse>(
-          {
-            method: 'post',
-            url: `${this.carDataApiBase}/customers/containers`,
-            headers: headers,
-            data: {
-              name: `ioBroker BMW Telematic Data - ${new Date().toISOString()}`,
-              purpose: `${label} [${TELEMATIC_CONTAINER_VERSION}] for BMW telematic data used by ioBroker adapter`,
-              technicalDescriptors: descriptors,
-            },
-          },
-          'create telematic container',
-        );
-
-      let response: AxiosResponse<ContainerCreateResponse> | undefined;
-      if (reducedContainer) {
-        this.log.info(`Creating REDUCED container with ${REDUCED_TELEMATIC_KEYS.length} technical identifiers`);
-        response = await postContainer(REDUCED_TELEMATIC_KEYS, 'Reduced container');
-      } else {
-        // Staged fallback: the full retrievable set (287) is the primary; on an account
-        // that refuses it with CU-403, fall back to the streaming-only set and then to the
-        // curated reduced set.
-        const tiers = [
-          { descriptors: fullDescriptors, label: 'Full container' },
-          { descriptors: streamingDescriptors, label: 'Streaming container (auto-fallback)' },
-          { descriptors: REDUCED_TELEMATIC_KEYS, label: 'Reduced container (auto-fallback)' },
-        ];
-        for (let i = 0; i < tiers.length; i++) {
-          const tier = tiers[i];
-          this.log.info(`Creating container (tier ${i + 1}/${tiers.length}) with ${tier.descriptors.length} technical identifiers - ${tier.label}`);
-          try {
-            response = await postContainer(tier.descriptors, tier.label);
-            break;
-          } catch (caught) {
-            const tierError = asRequestError(caught);
-            const status = tierError.response?.status;
-            const exveErrorId = tierError.response?.data?.exveErrorId;
-            // Only a 403 is retried with a smaller set; on the last tier or any other error
-            // we rethrow so the outer catch reports it with the usual CU-403/CU-124 hints.
-            if (status === 403 && i < tiers.length - 1) {
-              this.log.warn(
-                `Container creation with ${tier.descriptors.length} keys refused by BMW (${exveErrorId || 'HTTP 403'}). Trying a smaller set (${tiers[i + 1].descriptors.length} keys).`,
-              );
-              continue;
-            }
-            throw tierError;
-          }
-        }
-      }
-
-      if (!response) {
-        throw new Error('BMW did not return a container creation response');
-      }
-
-      this.containerId = response.data.containerId;
-      this.log.info(`Container created successfully with ID: ${this.containerId}`);
-      this.log.debug(`Container details: ${JSON.stringify(response.data)}`);
-
-      // Store container ID in adapter state for persistence
-      await this.extendObject('containerInfo', {
-        type: 'channel',
-        common: {
-          name: 'Container Information',
-        },
-        native: {},
-      });
-
-      await this.extendObject('containerInfo.containerId', {
-        type: 'state',
-        common: {
-          name: 'Container ID',
-          type: 'string',
-          role: 'info',
-          read: true,
-          write: false,
-        },
-        native: {},
-      });
-
-      await this.setState('containerInfo.containerId', this.containerId, true);
-
-      // Fetch initial telematic data for all vehicles with new container
-      for (const vin of this.vinArray) {
-        this.log.info(`Fetching initial telematic data for ${vin} using new container`);
-        try {
-          const telematicData = await this.getTelematicContainer(vin, this.containerId);
-          if (telematicData && telematicData.telematicData) {
-            // Store telematic data and forward a fresh configured SoC to ABRP.
-            await this.processTelematicData(vin, telematicData.telematicData);
-
-            // Update lastAPIUpdate timestamp
-            await this.setState(`${vin}.lastStreamViaAPIUpdate`, new Date().toISOString(), true);
-
-            this.log.info(`✓ Initial telematic data fetched for ${vin}: ${Object.keys(telematicData.telematicData).length} data points`);
-          } else {
-            this.log.warn(`No initial telematic data retrieved for ${vin}`);
-          }
-        } catch (error) {
-          this.log.error(`Failed to fetch initial telematic data for ${vin}: ${errorMessage(error)}`);
-        }
-      }
-      return true;
-    } catch (caught) {
-      const error = asRequestError(caught);
-      this.log.error(`Failed to create telematic container: ${error.message}`);
-      if (error.response) {
-        const status = error.response.status;
-        const exveErrorId = error.response.data?.exveErrorId;
-        this.log.error(`Response status: ${status}`);
-        this.log.error(`Response data: ${JSON.stringify(error.response.data)}`);
-        this.log.error(`Token scope on this session: ${this.session?.scope || 'unknown'}`);
-
-        // Targeted hints (CarData Integration Guide v1.6).
-        if (status === 403) {
-          const hasApiScope = this.session?.scope?.includes('cardata:api:read');
-          if (exveErrorId === 'CU-103' || !hasApiScope) {
-            // CU-103 "The token-scope is not CarData": the token was granted without
-            // cardata:api:read. Either the device-code request omitted the scope, or the
-            // Client ID is not subscribed to the CarData API in the BMW portal.
-            this.log.error(
-              `HTTP 403 (${exveErrorId || 'CU-103'}) - the token was not granted the CarData scope (granted: ${this.session?.scope || 'unknown'}). Subscribe to the CarData API for this Client ID in the BMW portal, then delete the Client ID and re-authorize.`,
-            );
-          } else {
-            this.log.error(
-              `HTTP 403 (${exveErrorId || 'CU-403'}) on container creation although the token has 'cardata:api:read'. This is a BMW-side authorization refusal on the container endpoint, not a data problem. Known checklist: (1) both CarData API AND CarData Streaming subscribed to this Client ID, (2) you are the PRIMARY user of the VIN, (3) fewer than 10 containers exist on the account. If all apply, this is likely a BMW backend/entitlement issue - report it with this log.`,
-            );
-          }
-        } else if (exveErrorId === 'CU-124') {
-          this.log.error(
-            `Container limit reached (max 10 per user). Delete unused containers - the adapter can clean up its own containers via cleanupAllContainers.`,
-          );
-        }
-      }
-      return false;
-    }
+  createTelematicContainer(): Promise<boolean> {
+    return telematicContainer.createTelematicContainer(this);
   }
 
   /**
@@ -1389,73 +846,8 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
    * @param vin - The vehicle VIN
    * @param containerId - The container ID to retrieve data from
    */
-  async getTelematicContainer(vin: string, containerId: string | null): Promise<TelematicContainerResponse | null> {
-    // Reset before each attempt; the catch block records the structured error so
-    // callers (notably container validation) can tell a genuinely invalid container
-    // (CU-105) apart from a transient/server-side rejection (e.g. CU-400).
-    this.telematicFetchError = null;
-    try {
-      const headers = {
-        Authorization: `Bearer ${this.session.access_token}`,
-        'x-version': 'v1',
-        Accept: 'application/json',
-      };
-
-      this.log.debug(`Retrieving telematic data for VIN: ${vin}, Container ID: ${containerId}`);
-
-      const response = await this.makeCarDataApiRequest<TelematicContainerResponse>(
-        {
-          method: 'get',
-          url: `${this.carDataApiBase}/customers/vehicles/${vin}/telematicData`,
-          headers: headers,
-          params: {
-            containerId: containerId,
-          },
-        },
-        `get telematic data for ${vin}`,
-      );
-
-      // Filter out telematic data entries with null timestamps (not relevant for the car)
-      if (response.data.telematicData) {
-        const originalCount = Object.keys(response.data.telematicData).length;
-        const filteredTelematicData: TelematicDataMap = {};
-
-        for (const [key, data] of Object.entries(response.data.telematicData)) {
-          if (data.timestamp !== null || data.value !== null) {
-            filteredTelematicData[key] = data;
-          }
-        }
-
-        response.data.telematicData = filteredTelematicData;
-        const filteredCount = Object.keys(filteredTelematicData).length;
-
-        this.log.info(
-          `Telematic data retrieved for ${vin}: ${filteredCount} relevant data points (${originalCount - filteredCount} null timestamp entries filtered out)`,
-        );
-      } else {
-        this.log.info(`Telematic data retrieved successfully for ${vin} (no telematicData in response)`);
-      }
-
-      this.log.debug(`Filtered telematic data: ${JSON.stringify(response.data)}`);
-
-      return response.data;
-    } catch (caught) {
-      const error = asRequestError(caught);
-      this.telematicFetchError = {
-        status: error.response?.status ?? null,
-        exveErrorId: error.response?.data?.exveErrorId ?? null,
-      };
-      this.log.error(`Failed to retrieve telematic data for ${vin} with container ${containerId}: ${error.message}`);
-      if (error.response) {
-        this.log.error(`Response status: ${error.response.status}`);
-        this.log.error(`Response data: ${JSON.stringify(error.response.data)}`);
-
-        if (error.response.status === 404) {
-          this.log.warn(`Telematic data not found for VIN ${vin} or container ${containerId} (404)`);
-        }
-      }
-      return null;
-    }
+  getTelematicContainer(vin: string, containerId: string | null): Promise<TelematicContainerResponse | null> {
+    return telematicContainer.getTelematicContainer(this, vin, containerId);
   }
 
   /**
@@ -1524,21 +916,8 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
   /**
    * Setup telematic container by reusing existing one or creating a new one
    */
-  async setupTelematicContainer(): Promise<boolean> {
-    this.log.info(`Setting up telematic container...`);
-
-    // Try to create/reuse container (cleanup only happens if existing container is invalid)
-    const createSuccess = await this.createTelematicContainer();
-    if (createSuccess) {
-      this.log.info(`Telematic container setup completed. Container ID: ${this.containerId}`);
-
-      // Container validation and data storage already handled in createTelematicContainer()
-      // No duplicate API call needed here - saving quota
-    } else {
-      this.log.error(`Failed to setup telematic container`);
-    }
-
-    return createSuccess;
+  setupTelematicContainer(): Promise<boolean> {
+    return telematicContainer.setupTelematicContainer(this);
   }
 
   /**
