@@ -3,6 +3,7 @@
  * replaced, so the adapter can be exercised without ioBroker, MQTT broker or network.
  */
 import Module from 'node:module';
+import * as path from 'node:path';
 
 type ModuleLoad = (request: string, parent: unknown, isMain: boolean) => unknown;
 
@@ -13,6 +14,8 @@ export type AdapterFactory = (options?: Record<string, unknown>) => any;
 /**
  * Load a fresh copy of src/main.ts. Every `require(name)` with `name` in `mocks`
  * returns the mock instead of the real module (only while main.ts is loading).
+ * All non-test modules below src/ are reloaded as well, so modules that main.ts
+ * delegates to (src/lib/*) also see the mocks of this fixture.
  *
  * @param mocks - Replacement modules keyed by module name.
  * @returns The adapter factory exported by main.ts.
@@ -28,7 +31,11 @@ export function loadAdapterFactory(mocks: Record<string, unknown>): AdapterFacto
   };
   try {
     const mainPath = require.resolve('./main');
-    delete require.cache[mainPath];
+    for (const cached of Object.keys(require.cache)) {
+      if (cached.startsWith(`${__dirname}${path.sep}`) && !cached.endsWith('.test.ts')) {
+        delete require.cache[cached];
+      }
+    }
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     return require(mainPath) as AdapterFactory;
   } finally {
