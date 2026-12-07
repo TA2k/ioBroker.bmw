@@ -4,7 +4,7 @@ import axios, { type AxiosInstance, type AxiosRequestConfig, type AxiosResponse 
 
 import Json2iob from 'json2iob';
 import axiosRetry from 'axios-retry';
-import * as mqtt from 'mqtt';
+import type * as mqtt from 'mqtt';
 import {
   BMW_AUX_KEYS,
   BMW_SOC_KEYS,
@@ -24,7 +24,6 @@ import type {
   TelematicDataMap,
   TelematicFetchError,
   NominatimReverseResponse,
-  StreamMessage,
   TelematicContainerResponse,
 } from './lib/types';
 import { errorMessage } from './lib/errors';
@@ -34,6 +33,7 @@ import * as cardataApi from './lib/cardataApi';
 import * as telematicCatalogue from './lib/telematicCatalogue';
 import * as telematicContainer from './lib/telematicContainer';
 import * as remoteApi from './lib/remoteApi';
+import * as mqttStream from './lib/mqttStream';
 import * as vehicles from './lib/vehicles';
 import { API_QUOTA_LIMIT } from './lib/cardataApi';
 
@@ -633,122 +633,8 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
    *
    * @returns False when MQTT credentials are missing, otherwise true after starting the client.
    */
-  // eslint-disable-next-line @typescript-eslint/require-await -- kept async: callers await the former Promise-returning API
-  async connectMQTT(): Promise<boolean> {
-    if (!this.session.id_token) {
-      this.log.warn(`No MQTT credentials available (missing ID token)`);
-      return false;
-    }
-
-    // BMW's streaming broker authenticates with the id_token as password and expects the
-    // account's gcid as the MQTT username. The topic ACL only permits '{gcid}/#', so
-    // subscribing under anything else is refused with "Unspecified error" (SUBACK failure)
-    // even though the connection succeeds. The gcid is returned in the token response.
-    const mqttUsername = this.session.gcid;
-    if (!mqttUsername) {
-      this.log.error(`No gcid in the session - MQTT streaming cannot authenticate. Re-authorize the adapter to obtain the gcid from the token.`);
-      return false;
-    }
-
-    //export interface IClientOptions extends ISecureClientOptions {
-    const brokerUrl = 'mqtts://customer.streaming-cardata.bmwgroup.com:9000';
-    const options = {
-      username: mqttUsername,
-      password: this.session.id_token,
-      keepalive: 30,
-      clean: true,
-      rejectUnauthorized: true,
-      reconnectPeriod: 30000, // Built-in reconnection every 30 seconds
-      connectTimeout: 30000,
-    };
-
-    this.log.debug(`Connecting to BMW MQTT: ${brokerUrl}`);
-    this.log.debug(`MQTT Username (gcid): ${mqttUsername}`);
-    const client = (this.mqtt = mqtt.connect(brokerUrl, options));
-    // Invalidate pending SUBACK callbacks whenever this connection is no longer usable.
-    let subscriptionGeneration = 0;
-    const resetSubscriptionStatus = (): void => {
-      subscriptionGeneration++;
-      if (this.mqtt === client) {
-        void this.setState('info.mqttConnected', false, true);
-      }
-    };
-    resetSubscriptionStatus();
-
-    this.mqtt.on('connect', () => {
-      resetSubscriptionStatus();
-      const generation = subscriptionGeneration;
-      this.log.info(`BMW MQTT stream connected`);
-
-      // Subscribe to all vehicle topics for this account. The topic prefix is the gcid,
-      // matching the username; '{gcid}/+' delivers every VIN mapped to the account.
-      const topic = `${mqttUsername}/+`;
-      // MQTT.js may otherwise return an empty grant list for a cached subscription
-      // on reconnect. Request a fresh SUBACK without changing automatic reconnect options.
-      const subscriptions: mqtt.ISubscriptionMap = { [topic]: { qos: 0 } };
-      // This MQTT.js flag is also used by its built-in resubscribe implementation.
-      client.subscribe(Object.assign(subscriptions, { resubscribe: true }), (err, granted) => {
-        if (this.mqtt !== client || generation !== subscriptionGeneration || !client.connected || client.disconnecting) {
-          return;
-        }
-        const confirmed = granted?.length === 1 && granted[0].topic === topic && [0, 1, 2].includes(granted[0].qos);
-        void this.setState('info.mqttConnected', !err && confirmed, true);
-        if (err) {
-          this.log.error(`MQTT subscription failed: ${err.message}`);
-        } else if (!confirmed) {
-          this.log.warn('MQTT subscription was not confirmed; streaming status remains disconnected');
-        } else {
-          this.log.debug(`Subscribed to MQTT topic: ${topic}`);
-        }
-      });
-    });
-
-    this.mqtt.on('message', (topic, message) => {
-      void this.handleMQTTMessage(topic, message);
-    });
-
-    this.mqtt.on('error', async error => {
-      resetSubscriptionStatus();
-
-      // Check if it's a connection timeout (server not reachable)
-      if (error.message && error.message.includes('connack timeout')) {
-        this.log.warn(`BMW MQTT server not reachable (Connack timeout) - will retry automatically`);
-        return;
-      }
-
-      // Check if it's an authentication error indicating expired token
-      if (
-        error.message &&
-        (error.message.includes('Bad username or password') || error.message.includes('Connection refused') || error.message.includes('Not authorized'))
-      ) {
-        this.log.warn(`MQTT authentication failed - refreshing token for next auto-reconnect`);
-        try {
-          await this.refreshToken();
-          this.log.debug(`Token refreshed - MQTT client will auto-reconnect with new credentials`);
-        } catch (refreshError) {
-          this.log.error(`Token refresh failed: ${String(refreshError)}`);
-          this.log.warn(`MQTT will retry connection with current token via built-in reconnection`);
-        }
-      } else {
-        this.log.error(`MQTT error: ${error}`);
-        this.log.debug(`Non-authentication MQTT error - letting built-in client handle reconnection`);
-      }
-    });
-
-    this.mqtt.on('close', () => {
-      this.log.info('MQTT connection closed');
-      resetSubscriptionStatus();
-    });
-
-    this.mqtt.on('offline', resetSubscriptionStatus);
-    this.mqtt.on('end', resetSubscriptionStatus);
-
-    this.mqtt.on('reconnect', () => {
-      resetSubscriptionStatus();
-      this.log.info('MQTT reconnecting...');
-    });
-
-    return true;
+  connectMQTT(): Promise<boolean> {
+    return mqttStream.connectMQTT(this);
   }
 
   /**
@@ -757,42 +643,8 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
    * @param topic - MQTT topic, expected as `{gcid}/{vin}`.
    * @param message - Raw MQTT payload.
    */
-  async handleMQTTMessage(topic: string, message: Buffer): Promise<void> {
-    try {
-      const data = JSON.parse(message.toString()) as StreamMessage;
-      this.log.debug(`MQTT message on ${topic}: ${JSON.stringify(data)}`);
-      const topicParts = topic.split('/');
-
-      if (topicParts.length >= 2) {
-        /*
-   34ddc38-93220-423330-93101-fcd292373/WBY11HH: {"vin":"WBY11HH","entityId":"34ddc38-93220-423330-93101-fcd292373","topic":"WBY11HH","timestamp":"2025-10-01T10:12:40.809Z","data":{"vehicle.powertrain.electric.battery.charging.preferenceSmartCharging":{"timestamp":"2025-10-01T10:12:39Z","value":"PRICE_OPTIMIZED"}}}
-   */
-        const vin = topicParts[1];
-
-        if (data.vin && data.data) {
-          this.log.debug(`MQTT: ${vin} - ${Object.keys(data.data).length} data points`);
-
-          // Ensure VIN is in our array and create structure if new
-          if (!this.vinArray.includes(vin)) {
-            this.vinArray.push(vin);
-            // Create complete vehicle structure for newly discovered vehicle
-            await this.createVehicleStates(vin);
-          }
-
-          // Process data in stream/ and forward a fresh configured SoC to ABRP.
-          await this.processTelematicData(vin, data.data, {
-            channelName: 'MQTT Stream Data',
-          });
-
-          await this.setState(`${vin}.lastStreamUpdate`, new Date().toISOString(), true);
-
-          // Check for position updates and trigger reverse geocoding
-          this.checkPositionFromData(vin, data.data);
-        }
-      }
-    } catch (error) {
-      this.log.warn(`Failed to parse MQTT message: ${errorMessage(error)}`);
-    }
+  handleMQTTMessage(topic: string, message: Buffer): Promise<void> {
+    return mqttStream.handleMQTTMessage(this, topic, message);
   }
 
   /**
