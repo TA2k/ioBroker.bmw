@@ -5,37 +5,29 @@ import axios, { type AxiosInstance, type AxiosRequestConfig, type AxiosResponse 
 import Json2iob from 'json2iob';
 import axiosRetry from 'axios-retry';
 import type * as mqtt from 'mqtt';
-import {
-  BMW_AUX_KEYS,
-  BMW_SOC_KEYS,
-  AbrpTelemetryService,
-  normalizeVehicleTokens,
-  normalizeVin,
-  recoverDoubleEncryptedVehicleTokens,
-  type AbrpStatusEvent,
-} from './lib/abrp';
+import type { AbrpStatusEvent, AbrpTelemetryService } from './lib/abrp';
 import type {
   BmwSession,
   DescriptionMap,
   LastPositionMap,
   ReverseGeocodeTimerMap,
   StatesMap,
-  StoredTelematicMap,
   TelematicDataMap,
   TelematicFetchError,
   TelematicContainerResponse,
 } from './lib/types';
 import { errorMessage } from './lib/errors';
 import type { BmwAdapterHost } from './lib/adapterHost';
+import * as abrpStates from './lib/abrpStates';
 import * as auth from './lib/auth';
 import * as cardataApi from './lib/cardataApi';
+import { API_QUOTA_LIMIT } from './lib/cardataApi';
+import * as geocode from './lib/geocode';
+import * as mqttStream from './lib/mqttStream';
+import * as remoteApi from './lib/remoteApi';
 import * as telematicCatalogue from './lib/telematicCatalogue';
 import * as telematicContainer from './lib/telematicContainer';
-import * as remoteApi from './lib/remoteApi';
-import * as mqttStream from './lib/mqttStream';
-import * as geocode from './lib/geocode';
 import * as vehicles from './lib/vehicles';
-import { API_QUOTA_LIMIT } from './lib/cardataApi';
 
 // Delay before performing a single early vehicle discovery retry when startup discovery fails.
 const DISCOVERY_RETRY_DELAY_MS = 60 * 1000;
@@ -355,47 +347,8 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
   }
 
   /** Initialize the optional ABRP telemetry service without affecting BMW startup. */
-  async initializeAbrp(): Promise<void> {
-    const enabled = this.config.abrpEnabled === true;
-    const apiKey = typeof this.config.abrpApiKey === 'string' ? this.config.abrpApiKey.trim() : '';
-    const recovery = recoverDoubleEncryptedVehicleTokens(this.config.abrpVehicles, value => this.decrypt(value));
-    const abrpVehicles = recovery.vehicles;
-    const vehicleTokens = normalizeVehicleTokens(abrpVehicles);
-
-    this.abrp = new AbrpTelemetryService({
-      enabled,
-      apiKey,
-      vehicles: abrpVehicles,
-      setTimeoutFn: (callback, delay) => this.setTimeout(callback, delay),
-      clearTimeoutFn: timer => this.clearTimeout(timer as ioBroker.Timeout | undefined),
-      onStatus: (vin, event) => this.updateAbrpStatus(vin, event),
-      onRequestDebug: message => this.log.debug(message),
-    });
-
-    if (!enabled) {
-      this.log.debug('ABRP live telemetry is disabled');
-      return;
-    }
-    if (recovery.recovered > 0) {
-      this.log.warn(
-        `Recovered ${recovery.recovered} ABRP Generic token(s) from legacy double encryption. Re-enter and save each token once to migrate the stored configuration.`,
-      );
-    }
-    if (!apiKey) {
-      this.log.warn('ABRP live telemetry is enabled but no Telemetry API key is configured');
-    }
-    if (vehicleTokens.size === 0) {
-      this.log.warn('ABRP live telemetry is enabled but no enabled VIN/Generic token mapping is configured');
-    } else {
-      this.log.info(`ABRP live telemetry enabled for ${vehicleTokens.size} vehicle(s); shared limit is 2 requests per second per API key`);
-    }
-
-    // These diagnostics depend only on the locally configured VINs. Create them
-    // before BMW vehicle discovery so they remain available during CU-429 quota
-    // lockouts and after a user deletes the ABRP object channel manually.
-    for (const vin of this.abrp.getConfiguredVins()) {
-      await this.createAbrpStates(vin);
-    }
+  initializeAbrp(): Promise<void> {
+    return abrpStates.initializeAbrp(this);
   }
 
   /**
@@ -423,30 +376,8 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
   }
 
   /** Queue one last-known SoC per configured vehicle after an adapter restart. */
-  async seedAbrpFromStoredStates(): Promise<void> {
-    if (!this.abrp) {
-      return;
-    }
-
-    for (const vin of this.abrp.getConfiguredVins()) {
-      const data: StoredTelematicMap = {};
-      for (const key of [...BMW_SOC_KEYS, ...BMW_AUX_KEYS]) {
-        const base = `${vin}.stream.${key}`;
-        const [valueState, timestampState] = await Promise.all([this.getStateAsync(`${base}.value`), this.getStateAsync(`${base}.timestamp`)]);
-        if (valueState?.val !== null && valueState?.val !== undefined && typeof timestampState?.val === 'string') {
-          data[key] = { value: valueState.val, timestamp: timestampState.val };
-        }
-      }
-
-      try {
-        const result = this.abrp.handleTelemetry(vin, data);
-        if (result.queued) {
-          this.log.info(`Queued last-known SoC for ABRP startup initialization (${vin})`);
-        }
-      } catch (error) {
-        this.log.warn(`ABRP startup initialization failed for ${vin}: ${errorMessage(error)}`);
-      }
-    }
+  seedAbrpFromStoredStates(): Promise<void> {
+    return abrpStates.seedAbrpFromStoredStates(this);
   }
 
   /**
@@ -454,47 +385,8 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
    *
    * @param vin - Vehicle VIN.
    */
-  async createAbrpStates(vin: string): Promise<void> {
-    if (!this.abrp?.hasVehicle(vin)) {
-      return;
-    }
-
-    await this.extendObject(vin, {
-      type: 'device',
-      common: { name: vin },
-      native: {},
-    });
-
-    await this.extendObject(`${vin}.abrp`, {
-      type: 'channel',
-      common: { name: 'A Better Routeplanner live telemetry' },
-      native: {},
-    });
-
-    const states = [
-      { id: 'lastSuccess', name: 'Last successful ABRP update', type: 'string', role: 'date', read: true, write: false, def: '' },
-      { id: 'lastAttempt', name: 'Last ABRP update attempt', type: 'string', role: 'date', read: true, write: false, def: '' },
-      { id: 'lastSoc', name: 'Last SoC sent to ABRP', type: 'number', role: 'value.battery', read: true, write: false, def: 0, unit: '%' },
-      { id: 'status', name: 'ABRP telemetry status', type: 'string', role: 'text', read: true, write: false, def: 'waiting' },
-      { id: 'lastError', name: 'Last ABRP telemetry error', type: 'string', role: 'text', read: true, write: false, def: '' },
-      { id: 'sendNow', name: 'Send cached SoC to ABRP now', type: 'boolean', role: 'button', read: false, write: true, def: false },
-    ];
-
-    for (const state of states) {
-      const common = {
-        name: state.name,
-        type: state.type,
-        role: state.role,
-        read: state.read,
-        write: state.write,
-        def: state.def,
-      } as ioBroker.StateCommon;
-      if (state.unit) {
-        common.unit = state.unit;
-      }
-      await this.extendObject(`${vin}.abrp.${state.id}`, { type: 'state', common, native: {} });
-    }
-    await this.setStateAsync(`${vin}.abrp.status`, 'waiting', true);
+  createAbrpStates(vin: string): Promise<void> {
+    return abrpStates.createAbrpStates(this, vin);
   }
 
   /**
@@ -503,41 +395,8 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
    * @param vin - Vehicle VIN.
    * @param event - Delivery event.
    */
-  async updateAbrpStatus(vin: string, event: AbrpStatusEvent): Promise<void> {
-    if (!this.abrp?.hasVehicle(vin)) {
-      return;
-    }
-    const base = `${normalizeVin(vin)}.abrp`;
-    if (event.type === 'attempt') {
-      this.log.debug(`Sending ABRP telemetry for ${vin}${event.telemetry ? `: SoC ${event.telemetry.soc}%` : ''}`);
-      await this.setStateAsync(`${base}.lastAttempt`, new Date().toISOString(), true);
-      await this.setStateAsync(`${base}.status`, 'waiting', true);
-    } else if (event.type === 'success') {
-      await this.setStateAsync(`${base}.lastSuccess`, new Date().toISOString(), true);
-      if (event.telemetry) {
-        await this.setStateAsync(`${base}.lastSoc`, event.telemetry.soc, true);
-      }
-      await this.setStateAsync(`${base}.lastError`, '', true);
-      await this.setStateAsync(`${base}.status`, 'ok', true);
-      const successMessage = `ABRP accepted telemetry for ${vin}${event.telemetry ? `: SoC ${event.telemetry.soc}%` : ''}`;
-      if (this.abrpConnectedVins.has(normalizeVin(vin))) {
-        this.log.debug(successMessage);
-      } else {
-        this.abrpConnectedVins.add(normalizeVin(vin));
-        this.log.info(successMessage);
-      }
-    } else if (event.type === 'error') {
-      const message = event.message || 'ABRP telemetry error';
-      this.log.warn(`ABRP telemetry failed for ${vin}: ${message}`);
-      await this.setStateAsync(`${base}.lastError`, message, true);
-      await this.setStateAsync(`${base}.status`, 'error', true);
-    } else if (event.type === 'waiting') {
-      if (event.message) {
-        this.log.warn(`ABRP telemetry waiting for ${vin}: ${event.message}`);
-        await this.setStateAsync(`${base}.lastError`, event.message, true);
-      }
-      await this.setStateAsync(`${base}.status`, 'waiting', true);
-    }
+  updateAbrpStatus(vin: string, event: AbrpStatusEvent): Promise<void> {
+    return abrpStates.updateAbrpStatus(this, vin, event);
   }
 
   /**
