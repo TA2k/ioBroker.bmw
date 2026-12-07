@@ -35,12 +35,12 @@ import type {
   NominatimReverseResponse,
   StreamMessage,
   TelematicContainerResponse,
-  VehicleMapping,
 } from './lib/types';
 import { asRequestError, errorMessage } from './lib/errors';
 import type { BmwAdapterHost } from './lib/adapterHost';
 import * as auth from './lib/auth';
 import * as cardataApi from './lib/cardataApi';
+import * as vehicles from './lib/vehicles';
 import { API_QUOTA_LIMIT } from './lib/cardataApi';
 
 /** Path of the BMW telematic catalogue; it ships in the package root, next to build/ and src/. */
@@ -669,99 +669,8 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
    *
    * @param firstStart - True on the first discovery pass after adapter start.
    */
-  async getVehiclesv2(firstStart: boolean): Promise<void> {
-    const headers = {
-      Authorization: `Bearer ${this.session.access_token}`,
-      'x-version': 'v1',
-      Accept: 'application/json',
-    };
-
-    this.log.debug('Fetching BMW CarData vehicle mappings');
-    await this.makeCarDataApiRequest<VehicleMapping[]>(
-      {
-        method: 'get',
-        url: `${this.carDataApiBase}/customers/vehicles/mappings`,
-        headers: headers,
-      },
-      'fetch vehicle mappings',
-    )
-      .then(async res => {
-        this.log.debug(JSON.stringify(res.data));
-        const mappings = res.data;
-
-        if (!Array.isArray(mappings)) {
-          this.log.warn('Unexpected BMW CarData vehicle mappings response');
-          return;
-        }
-
-        this.discoverySucceeded = true;
-
-        if (firstStart) {
-          this.log.info(`Found ${mappings.length} BMW vehicles`);
-        }
-
-        if (mappings.length === 0) {
-          this.log.info(`No BMW vehicles found in CarData mappings`);
-          return;
-        }
-
-        for (const mapping of mappings) {
-          if (mapping.vin) {
-            const vin = mapping.vin;
-
-            // Check ignore list
-            if (this.config.ignorelist) {
-              const ignoreListArray = this.config.ignorelist.replace(/\s/g, '').split(',');
-              if (ignoreListArray.includes(vin)) {
-                this.log.info(`Ignoring ${vin} (in ignore list)`);
-                continue;
-              }
-            }
-
-            if (this.vinArray.includes(vin)) {
-              this.log.debug(`Vehicle ${vin} already registered, skipping duplicate discovery`);
-              continue;
-            }
-
-            this.vinArray.push(vin);
-            this.log.info(`Added vehicle: ${vin}`);
-            if (firstStart) {
-              void this.cleanObjects(vin);
-            }
-
-            // Create complete vehicle structure (device, states, channels, and remotes)
-            await this.createVehicleStates(vin);
-
-            // Fetch basicData only after real login (not adapter restart)
-            if (this.initialLogin) {
-              try {
-                await this.handleRemoteApiCall(vin, 'basicData');
-                this.log.info(`✓ BasicData fetched for ${vin} after initial login`);
-              } catch (error) {
-                this.log.warn(`Failed to fetch basicData for ${vin} after initial login: ${errorMessage(error)}`);
-              }
-            }
-          }
-        }
-      })
-      .catch((caught: unknown) => {
-        const error = asRequestError(caught);
-        this.log.error(`BMW CarData vehicle discovery failed: ${error.message}`);
-        if (error.response) {
-          this.log.error(`Response: ${JSON.stringify(error.response.data)}`);
-          if (error.response.status === 403 || error.response.status === 429) {
-            this.log.warn(`Rate limit exceeded or access denied`);
-          }
-        }
-      });
-
-    // Reset initialLogin flag after processing all vehicles
-    if (this.initialLogin) {
-      this.initialLogin = false;
-      this.log.info(`Initial login basicData fetching completed`);
-    }
-
-    await this.sleep(2000);
+  getVehiclesv2(firstStart: boolean): Promise<void> {
+    return vehicles.getVehiclesv2(this, firstStart);
   }
 
   /**
@@ -769,134 +678,8 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
    *
    * @param vin - The vehicle VIN
    */
-  async createVehicleStates(vin: string): Promise<void> {
-    // Create vehicle device
-    await this.extendObject(vin, {
-      type: 'device',
-      common: {
-        name: vin, // Will be updated with model name when basic data is fetched
-      },
-      native: {},
-    });
-
-    // Create VIN state
-    await this.extendObject(`${vin}.vin`, {
-      type: 'state',
-      common: {
-        name: 'Vehicle Identification Number',
-        type: 'string',
-        role: 'info.vin',
-        read: true,
-        write: false,
-      },
-      native: {},
-    });
-    await this.setState(`${vin}.vin`, vin, true);
-
-    // Create main folder structure
-    await this.extendObject(`${vin}.api`, {
-      type: 'channel',
-      common: {
-        name: 'API Data (Periodic Updates)',
-      },
-      native: {},
-    });
-
-    await this.extendObject(`${vin}.stream`, {
-      type: 'channel',
-      common: {
-        name: 'Stream Data (Real-time MQTT)',
-      },
-      native: {},
-    });
-
-    await this.createAbrpStates(vin);
-
-    // Create lastAPIUpdate state for telematic API updates
-    await this.extendObject(`${vin}.lastStreamViaAPIUpdate`, {
-      type: 'state',
-      common: {
-        name: 'Last Stream data update via Telematic API',
-        type: 'string',
-        role: 'date',
-        read: true,
-        write: false,
-      },
-      native: {},
-    });
-
-    // Create lastStreamUpdate state for MQTT updates
-    await this.extendObject(`${vin}.lastStreamUpdate`, {
-      type: 'state',
-      common: {
-        name: 'Last Stream Update Time',
-        type: 'string',
-        role: 'date',
-        read: true,
-        write: false,
-      },
-      native: {},
-    });
-
-    // Create remote control structure with buttons for all API endpoints
-    await this.extendObject(`${vin}.remote`, {
-      type: 'channel',
-      common: {
-        name: 'Remote Controls',
-      },
-      native: {},
-    });
-
-    // Define available API endpoints (BMW CarData API v1)
-    const apiEndpoints = [
-      {
-        name: 'fetchViaAPI',
-        label: 'Fetch Telematic Data via API into stream',
-        desc: 'Trigger fetching telematic container data for this vehicle',
-      },
-      {
-        name: 'basicData',
-        label: 'Fetch Basic Data',
-        desc: 'Fetch vehicle information, model, brand, series, VIN details',
-      },
-      {
-        name: 'chargingHistory',
-        label: 'Fetch Charging History',
-        desc: 'Fetch charging sessions and history data',
-      },
-      {
-        name: 'image',
-        label: 'Fetch Vehicle Image',
-        desc: 'Fetch vehicle image for display purposes',
-      },
-      {
-        name: 'locationBasedChargingSettings',
-        label: 'Fetch Location Based Charging Settings',
-        desc: 'Fetch location-specific charging preferences and settings',
-      },
-      {
-        name: 'smartMaintenanceTyreDiagnosis',
-        label: 'Fetch Smart Maintenance Tyre Diagnosis',
-        desc: 'Fetch smart maintenance system tyre condition and diagnosis data',
-      },
-    ];
-
-    // Create remote buttons for all endpoints
-    for (const endpoint of apiEndpoints) {
-      await this.extendObject(`${vin}.remote.${endpoint.name}`, {
-        type: 'state',
-        common: {
-          name: endpoint.label,
-          type: 'boolean',
-          role: 'button',
-          read: false,
-          write: true,
-          desc: endpoint.desc,
-        },
-        native: {},
-      });
-    }
-    void this.delObjectAsync(`${vin}.lastUpdate`);
+  createVehicleStates(vin: string): Promise<void> {
+    return vehicles.createVehicleStates(this, vin);
   }
 
   /**
@@ -964,50 +747,8 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
    *
    * @param vin - The vehicle VIN
    */
-  async cleanObjects(vin: string): Promise<void> {
-    // Check if this is an upgrade from old version by looking for remotev2 states
-    const remoteState = await this.getObjectAsync(`${vin}.remotev2`);
-    if (remoteState) {
-      this.log.info(`Cleaning old states for ${vin} (upgrading from previous version)`);
-
-      // Delete all old state structures recursively
-      await this.delObjectAsync(vin, { recursive: true });
-
-      // Create fresh vehicle device
-      await this.extendObject(vin, {
-        type: 'device',
-        common: { name: vin },
-        native: {},
-      });
-    } else {
-      // Standard cleanup for existing CarData installations
-      const oldProperties = await this.getObjectAsync(`${vin}.properties`);
-      if (oldProperties) {
-        this.log.debug(`Clean old states ${vin}`);
-        await this.delObjectAsync(`${vin}.statusv1`, { recursive: true });
-        await this.delObjectAsync(`${vin}.lastTrip`, { recursive: true });
-        await this.delObjectAsync(`${vin}.allTrips`, { recursive: true });
-        await this.delObjectAsync(`${vin}.status`, { recursive: true });
-        await this.delObjectAsync(`${vin}.properties`, { recursive: true });
-        await this.delObjectAsync(`${vin}.capabilities`, { recursive: true });
-        await this.delObjectAsync(`${vin}.chargingprofile`, { recursive: true });
-        await this.delObjectAsync(`${vin}.serviceExecutionHistory`, { recursive: true });
-        await this.delObjectAsync(`${vin}.apiV2`, { recursive: true });
-        await this.delObjectAsync(`${vin}.remote`, { recursive: true });
-      }
-    }
-
-    // Clean up old global states
-    await this.delObjectAsync(`_DatenNeuLaden`);
-    await this.delObjectAsync(`_LetzterDatenabrufOK`);
-    await this.delObjectAsync(`_LetzerFehler`);
-
-    // Clean up old authentication objects (v3.x used different auth structure)
-    const oldAuthObjects = await this.getObjectAsync(`auth`);
-    if (oldAuthObjects) {
-      this.log.info(`Cleaning up complete old auth folder from previous version`);
-      await this.delObjectAsync(`auth`, { recursive: true });
-    }
+  cleanObjects(vin: string): Promise<void> {
+    return vehicles.cleanObjects(this, vin);
   }
 
   /**
