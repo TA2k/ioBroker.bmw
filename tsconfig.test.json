@@ -1,0 +1,14 @@
+// tsconfig used by ts-node/register for the mocha tests (CommonJS output)
+{
+    "extends": "./tsconfig.json",
+    "compilerOptions": {
+        "module": "CommonJS",
+        "moduleResolution": "node",
+        "rootDir": ".",
+        "ignoreDeprecations": "6.0"
+    },
+    "ts-node": {
+        "preferTsExts": true,
+        "transpileOnly": true
+    }
+}

@@ -1,12 +1,25 @@
-/// <reference types="mocha" />
-/* global describe, it */
-'use strict';
+import axios from 'axios';
+import { expect } from 'chai';
+import { EventEmitter } from 'node:events';
+import * as qs from 'qs';
+import { loadAdapterFactory } from './testHelpers.test';
 
-const { expect } = require('chai');
-const { EventEmitter } = require('node:events');
-const { readFileSync } = require('node:fs');
-const vm = require('node:vm');
-const qs = require('qs');
+// Production code in checkAndTriggerReverseGeocode uses the global clearTimeout
+// rather than this.clearTimeout. While a fixture is active, the global is wrapped
+// so it also cancels the mock handle objects; real timers are passed through.
+const realClearTimeout = globalThis.clearTimeout;
+function installClearTimeoutMock(): void {
+  globalThis.clearTimeout = ((handle?: any) => {
+    if (handle && typeof handle === 'object' && 'cleared' in handle) {
+      handle.cleared = true;
+      return;
+    }
+    realClearTimeout(handle);
+  }) as typeof clearTimeout;
+}
+afterEach(() => {
+  globalThis.clearTimeout = realClearTimeout;
+});
 
 const VIN = 'WBY11AA0000000001';
 const SECOND_VIN = 'WBY11AA0000000002';
@@ -27,15 +40,17 @@ const REDUCED_DESCRIPTOR_COUNT = 78;
  * Load main.js in a VM sandbox (same approach as main.test.js) and construct a Bmw
  * instance without starting an ioBroker adapter or touching the network.
  *
- * @param {{
- *   config?: Record<string, unknown>,
- *   storedStates?: Record<string, any>,
- *   requestHandler?: (config: any, count: number) => Promise<any>,
- *   nominatimHandler?: (url: string, config: any) => Promise<any>,
- *   mqttClient?: any,
- * }} [options]
+ * @param [options]
  */
-function createCoreFixture(options = {}) {
+function createCoreFixture(
+  options: {
+    config?: Record<string, unknown>;
+    storedStates?: Record<string, any>;
+    requestHandler?: (config: any, count: number) => Promise<any>;
+    nominatimHandler?: (url: string, config: any) => Promise<any>;
+    mqttClient?: any;
+  } = {},
+) {
   const {
     config = {},
     storedStates = {},
@@ -48,22 +63,15 @@ function createCoreFixture(options = {}) {
     mqttClient,
   } = options;
 
-  /** @type {Array<{ id: string, fn: (...args: any[]) => any, ms: number, cleared: boolean }>} */
-  const intervals = [];
-  /** @type {Array<{ id: string, fn: (...args: any[]) => any, ms: number, cleared: boolean }>} */
-  const timeouts = [];
-  /** @type {{ info: string[], warn: string[], error: string[], debug: string[] }} */
-  const logs = { info: [], warn: [], error: [], debug: [] };
+  const intervals: Array<{ id: string; fn: (...args: any[]) => any; ms: number; cleared: boolean }> = [];
+  const timeouts: Array<{ id: string; fn: (...args: any[]) => any; ms: number; cleared: boolean }> = [];
+  const logs: { info: string[]; warn: string[]; error: string[]; debug: string[] } = { info: [], warn: [], error: [], debug: [] };
   const states = new Map(Object.entries(storedStates));
   const objects = new Map();
-  /** @type {any[]} */
-  const requests = [];
-  /** @type {any[]} */
-  const nominatimRequests = [];
-  /** @type {Array<{ id: string, data: any, options: any }>} */
-  const parsed = [];
-  /** @type {string[]} */
-  const loginCalls = [];
+  const requests: any[] = [];
+  const nominatimRequests: any[] = [];
+  const parsed: Array<{ id: string; data: any; options: any }> = [];
+  const loginCalls: string[] = [];
 
   const mockClient = mqttClient || {
     connected: false,
@@ -75,6 +83,8 @@ function createCoreFixture(options = {}) {
   };
 
   class MockAdapter {
+    config: any;
+    log: any;
     constructor() {
       this.config = {
         clientId: 'test-client-id',
@@ -86,146 +96,112 @@ function createCoreFixture(options = {}) {
         ...config,
       };
       this.log = {
-        /** @param {unknown} msg */
-        info: msg => logs.info.push(String(msg)),
-        /** @param {unknown} msg */
-        warn: msg => logs.warn.push(String(msg)),
-        /** @param {unknown} msg */
-        error: msg => logs.error.push(String(msg)),
-        /** @param {unknown} msg */
-        debug: msg => logs.debug.push(String(msg)),
+        info: (msg: unknown) => logs.info.push(String(msg)),
+        warn: (msg: unknown) => logs.warn.push(String(msg)),
+        error: (msg: unknown) => logs.error.push(String(msg)),
+        debug: (msg: unknown) => logs.debug.push(String(msg)),
       };
     }
     on() {}
     subscribeStates() {}
     /**
-     * @param {string} id
-     * @param {unknown} val
-     * @param {boolean} ack
+     * @param id
+     * @param val
+     * @param ack
      */
-    setState(id, val, ack) {
+    setState(id: string, val: unknown, ack: boolean) {
       states.set(id, { val, ack });
     }
     /**
-     * @param {string} id
-     * @param {unknown} val
-     * @param {boolean} ack
+     * @param id
+     * @param val
+     * @param ack
      */
-    async setStateAsync(id, val, ack) {
+    async setStateAsync(id: string, val: unknown, ack: boolean) {
       states.set(id, { val, ack });
     }
-    /** @param {string} id */
-    async getStateAsync(id) {
+    /** @param id */
+    async getStateAsync(id: string) {
       return states.get(id) ?? null;
     }
     /**
-     * @param {string} id
-     * @param {unknown} obj
+     * @param id
+     * @param obj
      */
-    async extendObject(id, obj) {
+    async extendObject(id: string, obj: unknown) {
       objects.set(id, obj);
     }
-    /** @param {string} id */
-    async getObjectAsync(id) {
+    /** @param id */
+    async getObjectAsync(id: string) {
       return objects.get(id) ?? null;
     }
-    /** @param {string} id */
-    async delObjectAsync(id) {
+    /** @param id */
+    async delObjectAsync(id: string) {
       objects.delete(id);
       states.delete(id);
     }
     /**
-     * @param {() => any} fn
-     * @param {number} ms
+     * @param fn
+     * @param ms
      */
-    setInterval(fn, ms) {
+    setInterval(fn: () => any, ms: number) {
       const handle = { id: `interval-${intervals.length + 1}`, fn, ms, cleared: false };
       intervals.push(handle);
       return handle;
     }
-    /** @param {any} handle */
-    clearInterval(handle) {
+    /** @param handle */
+    clearInterval(handle: any) {
       if (handle) {
         handle.cleared = true;
       }
     }
     /**
-     * @param {() => any} fn
-     * @param {number} ms
+     * @param fn
+     * @param ms
      */
-    setTimeout(fn, ms) {
+    setTimeout(fn: () => any, ms: number) {
       const handle = { id: `timeout-${timeouts.length + 1}`, fn, ms, cleared: false };
       timeouts.push(handle);
       return handle;
     }
-    /** @param {any} handle */
-    clearTimeout(handle) {
+    /** @param handle */
+    clearTimeout(handle: any) {
       if (handle) {
         handle.cleared = true;
       }
     }
   }
 
-  const actualAxios = require('axios');
+  const actualAxios = axios;
   const axiosStub = Object.assign(
-    /** @param {any} config */
-    function axiosRequest(config) {
+    function axiosRequest(config: any) {
       return actualAxios(config);
     },
     actualAxios,
     {
       create: actualAxios.create.bind(actualAxios),
-      /**
-       * @param {string} url
-       * @param {any} requestConfig
-       */
-      get: async (url, requestConfig) => {
+      get: async (url: string, requestConfig: any) => {
         nominatimRequests.push({ url, config: requestConfig });
         return await nominatimHandler(url, requestConfig);
       },
     },
   );
 
-  const sandbox = {
-    __dirname,
-    module: { exports: /** @type {any} */ ({}) },
-    // Production code in checkAndTriggerReverseGeocode uses the global clearTimeout
-    // rather than this.clearTimeout. Mirror Node: cancel the same handle objects.
-    clearTimeout: /** @param {any} handle */ handle => {
-      if (handle) {
-        handle.cleared = true;
-      }
-    },
-    require: /** @param {string} name */ name => {
-      if (name === '@iobroker/adapter-core') {
-        return { Adapter: MockAdapter };
-      }
-      if (name === 'mqtt') {
-        return { connect: () => mockClient };
-      }
-      if (name === 'axios') {
-        return axiosStub;
-      }
-      return require(name);
-    },
-  };
-
-  vm.runInNewContext(`${readFileSync(require.resolve('./main'), 'utf8')}\nmodule.exports = Bmw;`, sandbox);
-  const BmwClass = /** @type {new (opts: Record<string, unknown>) => any} */ (sandbox.module.exports);
-  const adapter = new BmwClass({});
+  installClearTimeoutMock();
+  const createAdapter = loadAdapterFactory({
+    '@iobroker/adapter-core': { Adapter: MockAdapter },
+    mqtt: { connect: () => mockClient },
+    axios: axiosStub,
+  });
+  const adapter = createAdapter({});
 
   adapter.sleep = async () => {};
   adapter.json2iob = {
-    /**
-     * @param {string} id
-     * @param {unknown} data
-     * @param {unknown} parseOptions
-     */
-    parse: async (id, data, parseOptions) => {
+    parse: async (id: string, data: unknown, parseOptions: unknown) => {
       parsed.push({ id, data, options: parseOptions });
     },
   };
-  adapter.requestClient = /** @param {any} requestConfig */ async requestConfig => {
+  adapter.requestClient = async (requestConfig: any) => {
     requests.push(requestConfig);
     return await requestHandler(requestConfig, requests.length);
   };
@@ -248,8 +224,8 @@ function createCoreFixture(options = {}) {
   };
 }
 
-/** @param {Record<string, any>} [extra] */
-function storedSession(extra = {}) {
+/** @param [extra] */
+function storedSession(extra: Record<string, any> = {}) {
   return {
     'cardataauth.session': {
       val: JSON.stringify({
@@ -266,29 +242,29 @@ function storedSession(extra = {}) {
   };
 }
 
-function httpError(status, data = {}) {
+function httpError(status: number, data: Record<string, unknown> = {}) {
   return Object.assign(new Error(`Request failed with status code ${status}`), {
     response: { status, data },
   });
 }
 
-function tokenRequest(request) {
+function tokenRequest(request: any) {
   return request.method === 'post' && request.url === TOKEN_URL;
 }
 
-function containerPost(request) {
+function containerPost(request: any) {
   return request.method === 'post' && request.url === CONTAINERS_URL;
 }
 
-function containerList(request) {
+function containerList(request: any) {
   return request.method === 'get' && request.url === CONTAINERS_URL;
 }
 
-function descriptorCount(request) {
+function descriptorCount(request: any) {
   return request.data?.technicalDescriptors?.length ?? 0;
 }
 
-function purposeOf(request) {
+function purposeOf(request: any) {
   return request.data?.purpose ?? '';
 }
 
@@ -316,7 +292,7 @@ describe('Session token refresh', () => {
       gcid: 'test-gcid',
     };
     f.adapter.mqtt = { options: { password: OLD_MQTT_ID_TOKEN } };
-    f.adapter.requestClient = async request => {
+    f.adapter.requestClient = async (request: any) => {
       f.requests.push(request);
       expect(tokenRequest(request)).to.equal(true);
       expect(request.headers['Content-Type']).to.equal('application/x-www-form-urlencoded');
@@ -493,7 +469,7 @@ describe('Session token refresh', () => {
       id_token: 'mock-id',
       gcid: 'test-gcid',
     };
-    f.adapter.requestClient = async request => {
+    f.adapter.requestClient = async (request: any) => {
       f.requests.push(request);
       if (!tokenRequest(request)) {
         throw new Error(`Unexpected request: ${request.url}`);
@@ -522,7 +498,7 @@ describe('Session token refresh', () => {
 });
 
 describe('Reverse-geocode debounce', () => {
-  function positionPayload(latitude, longitude) {
+  function positionPayload(latitude: number, longitude: number) {
     return {
       [LAT_KEY]: { value: String(latitude) },
       [LON_KEY]: { value: String(longitude) },
@@ -677,10 +653,10 @@ describe('Reverse-geocode debounce', () => {
 
 describe('Telematic container creation fallback', () => {
   /**
-   * @param {(request: any, posts: any[]) => Promise<any>|any} onPost
+   * @param onPost
    */
-  function containerFixture(onPost) {
-    const posts = [];
+  function containerFixture(onPost: (request: any, posts: any[]) => Promise<any> | any) {
+    const posts: any[] = [];
     const f = createCoreFixture({
       requestHandler: async request => {
         if (containerList(request)) {
@@ -732,9 +708,7 @@ describe('Telematic container creation fallback', () => {
     expect(descriptorCount(posts[1])).to.equal(STREAMING_DESCRIPTOR_COUNT);
     expect(purposeOf(posts[1])).to.include('Streaming container (auto-fallback) [v5]');
     expect(f.adapter.containerId).to.equal('cont-stream');
-    expect(f.logs.warn.some(msg => msg.includes('Trying a smaller set') && msg.includes(String(STREAMING_DESCRIPTOR_COUNT)))).to.equal(
-      true,
-    );
+    expect(f.logs.warn.some(msg => msg.includes('Trying a smaller set') && msg.includes(String(STREAMING_DESCRIPTOR_COUNT)))).to.equal(true);
   });
 
   it('falls back to the reduced set after the full and streaming sets are refused with HTTP 403', async () => {
@@ -793,9 +767,9 @@ describe('Charging history paging', () => {
   const historyUrl = `https://api-cardata.bmwgroup.com/customers/vehicles/${VIN}/chargingHistory`;
 
   /**
-   * @param {(request: any, count: number) => Promise<any>|any} handler
+   * @param handler
    */
-  function historyFixture(handler) {
+  function historyFixture(handler: (request: any, count: number) => Promise<any> | any) {
     const f = createCoreFixture({
       requestHandler: async (request, count) => handler(request, count),
     });

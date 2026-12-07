@@ -1,46 +1,41 @@
-/// <reference types="mocha" />
-/* global describe, it */
-'use strict';
-
-const { expect } = require('chai');
-const { EventEmitter } = require('node:events');
-const { readFileSync } = require('node:fs');
-const vm = require('node:vm');
+import { expect } from 'chai';
+import { EventEmitter } from 'node:events';
+import { loadAdapterFactory } from './testHelpers.test';
 
 // Load the actual adapter methods without constructing/starting an ioBroker adapter.
 // Only MQTT is replaced, so no broker, BMW account or vehicle is accessed.
+// eslint-disable-next-line @typescript-eslint/explicit-function-return-type
 function fixture() {
-  const callbacks = [];
+  const callbacks: any[] = [];
   const client = Object.assign(new EventEmitter(), {
     connected: false,
     disconnecting: false,
-    subscribe: (topics, callback) => {
+    subscribe: (topics: unknown, callback: unknown) => {
       expect(topics).to.deep.equal({ 'test-account/+': { qos: 0 }, resubscribe: true });
       callbacks.push(callback);
     },
   });
-  const sandbox = {
-    module: { exports: {} },
-    require: name => {
-      if (name === '@iobroker/adapter-core') {
-        return { Adapter: class {} };
-      }
-      return name === 'mqtt' ? { connect: () => client } : require(name);
+  const createAdapter = loadAdapterFactory({
+    '@iobroker/adapter-core': {
+      Adapter: class {
+        on(): void {}
+      },
     },
-  };
-  vm.runInNewContext(`${readFileSync(require.resolve('./main'), 'utf8')}\nmodule.exports = Bmw.prototype;`, sandbox);
-  const adapter = Object.create(sandbox.module.exports);
-  const states = [];
+    mqtt: { connect: () => client },
+  });
+  // Only the prototype (the adapter methods) is used, like the former VM-based fixture.
+  const adapter = Object.create(Object.getPrototypeOf(createAdapter()));
+  const states: { id: string; value: unknown; ack: boolean }[] = [];
   adapter.session = { gcid: 'test-account', id_token: 'mock-token' };
   adapter.log = { info() {}, warn() {}, error() {}, debug() {} };
-  adapter.setState = (id, value, ack) => states.push({ id, value, ack });
+  adapter.setState = (id: string, value: unknown, ack: boolean) => states.push({ id, value, ack });
   adapter.refreshToken = async () => {};
-  const connect = () => {
+  const connect = (): void => {
     client.connected = true;
     client.emit('connect');
   };
-  const success = index => callbacks[index](null, [{ topic: 'test-account/+', qos: 0 }]);
-  const status = () => states.filter(state => state.id === 'info.mqttConnected').at(-1)?.value;
+  const success = (index: number): void => callbacks[index](null, [{ topic: 'test-account/+', qos: 0 }]);
+  const status = (): unknown => states.filter(state => state.id === 'info.mqttConnected').at(-1)?.value;
   return { adapter, client, callbacks, connect, success, status, states };
 }
 
@@ -149,26 +144,24 @@ describe('MQTT subscription status', () => {
 
 describe('Startup discovery recovery and periodic telematic updates (#354)', () => {
   /**
-   * @param {{ interval?: number, requestHandler: (config: any, count: number) => Promise<any>, storedStates?: Record<string, any>, ignorelist?: string }} options
+   * @param options
    */
-  function createStartupFixture(options) {
+  function createStartupFixture(options: {
+    interval?: number;
+    requestHandler: (config: any, count: number) => Promise<any>;
+    storedStates?: Record<string, any>;
+    ignorelist?: string;
+  }) {
     const { interval = 10, requestHandler, storedStates = {}, ignorelist = '' } = options;
-    /** @type {Array<{ id: string, fn: () => Promise<void>, ms: number, cleared: boolean }>} */
-    const intervals = [];
-    /** @type {Array<{ id: string, fn: () => Promise<void>, ms: number, cleared: boolean }>} */
-    const timeouts = [];
-    /** @type {Array<any>} */
-    const clearedIntervals = [];
-    /** @type {Array<any>} */
-    const clearedTimeouts = [];
-    /** @type {{ info: string[], warn: string[], error: string[], debug: string[] }} */
-    const logs = { info: [], warn: [], error: [], debug: [] };
+    const intervals: Array<{ id: string; fn: () => Promise<void>; ms: number; cleared: boolean }> = [];
+    const timeouts: Array<{ id: string; fn: () => Promise<void>; ms: number; cleared: boolean }> = [];
+    const clearedIntervals: Array<any> = [];
+    const clearedTimeouts: Array<any> = [];
+    const logs: { info: string[]; warn: string[]; error: string[]; debug: string[] } = { info: [], warn: [], error: [], debug: [] };
     const states = new Map(Object.entries(storedStates));
     const objects = new Map();
-    /** @type {string[]} */
-    const cleanedVins = [];
-    /** @type {any[]} */
-    const requests = [];
+    const cleanedVins: string[] = [];
+    const requests: any[] = [];
 
     const mockClient = {
       connected: false,
@@ -179,6 +172,8 @@ describe('Startup discovery recovery and periodic telematic updates (#354)', () 
     };
 
     class MockAdapter {
+      config: any;
+      log: any;
       constructor() {
         this.config = {
           clientId: 'test-client-id',
@@ -187,80 +182,76 @@ describe('Startup discovery recovery and periodic telematic updates (#354)', () 
           abrpEnabled: false,
         };
         this.log = {
-          /** @param {unknown} msg */
-          info: msg => logs.info.push(String(msg)),
-          /** @param {unknown} msg */
-          warn: msg => logs.warn.push(String(msg)),
-          /** @param {unknown} msg */
-          error: msg => logs.error.push(String(msg)),
-          /** @param {unknown} msg */
-          debug: msg => logs.debug.push(String(msg)),
+          info: (msg: unknown) => logs.info.push(String(msg)),
+          warn: (msg: unknown) => logs.warn.push(String(msg)),
+          error: (msg: unknown) => logs.error.push(String(msg)),
+          debug: (msg: unknown) => logs.debug.push(String(msg)),
         };
       }
       on() {}
       subscribeStates() {}
       /**
-       * @param {string} id
-       * @param {unknown} val
-       * @param {boolean} ack
+       * @param id
+       * @param val
+       * @param ack
        */
-      setState(id, val, ack) {
+      setState(id: string, val: unknown, ack: boolean) {
         states.set(id, { val, ack });
       }
       /**
-       * @param {string} id
-       * @param {unknown} val
-       * @param {boolean} ack
+       * @param id
+       * @param val
+       * @param ack
        */
-      async setStateAsync(id, val, ack) {
+      async setStateAsync(id: string, val: unknown, ack: boolean) {
         states.set(id, { val, ack });
       }
-      /** @param {string} id */
-      async getStateAsync(id) {
+      /** @param id */
+      async getStateAsync(id: string) {
         return states.get(id) ?? null;
       }
       /**
-       * @param {string} id
-       * @param {unknown} obj
+       * @param id
+       * @param obj
        */
-      async extendObject(id, obj) {
+      async extendObject(id: string, obj: unknown) {
         objects.set(id, obj);
       }
-      /** @param {string} id */
-      async getObjectAsync(id) {
+      /** @param id */
+      async getObjectAsync(id: string) {
         return objects.get(id) ?? null;
       }
-      /** @param {string} id */
-      async delObjectAsync(id) {
+      /** @param id */
+      async delObjectAsync(id: string) {
         objects.delete(id);
       }
       /**
-       * @param {() => Promise<void>} fn
-       * @param {number} ms
+       * @param fn
+       * @param ms
        */
-      setInterval(fn, ms) {
+      setInterval(fn: () => Promise<void>, ms: number) {
         const handle = { id: `interval-${intervals.length + 1}`, fn, ms, cleared: false };
         intervals.push(handle);
         return handle;
       }
-      /** @param {any} handle */
-      clearInterval(handle) {
+      /** @param handle */
+      clearInterval(handle: any) {
         if (handle) {
           handle.cleared = true;
           clearedIntervals.push(handle);
         }
       }
       /**
-       * @param {() => Promise<void>} fn
-       * @param {number} ms
+       * @param fn
+       * @param ms
        */
-      setTimeout(fn, ms) {
+      setTimeout(fn: () => Promise<void>, ms: number) {
         const handle = { id: `timeout-${timeouts.length + 1}`, fn, ms, cleared: false };
         timeouts.push(handle);
         return handle;
       }
-      /** @param {any} handle */
-      clearTimeout(handle) {
+      /** @param handle */
+      clearTimeout(handle: any) {
         if (handle) {
           handle.cleared = true;
           clearedTimeouts.push(handle);
@@ -268,29 +259,17 @@ describe('Startup discovery recovery and periodic telematic updates (#354)', () 
       }
     }
 
-    const sandbox = {
-      __dirname,
-      module: { exports: /** @type {any} */ ({}) },
-      require: /** @param {string} name */ name => {
-        if (name === '@iobroker/adapter-core') {
-          return { Adapter: MockAdapter };
-        }
-        if (name === 'mqtt') {
-          return { connect: () => mockClient };
-        }
-        return require(name);
-      },
-    };
-
-    vm.runInNewContext(`${readFileSync(require.resolve('./main'), 'utf8')}\nmodule.exports = Bmw;`, sandbox);
-    const BmwClass = /** @type {new (opts: Record<string, unknown>) => any} */ (sandbox.module.exports);
-    const adapter = new BmwClass({});
+    const createAdapter = loadAdapterFactory({
+      '@iobroker/adapter-core': { Adapter: MockAdapter },
+      mqtt: { connect: () => mockClient },
+    });
+    const adapter = createAdapter({});
 
     adapter.sleep = async () => {};
-    adapter.cleanObjects = /** @param {string} vin */ vin => cleanedVins.push(vin);
+    adapter.cleanObjects = (vin: string) => cleanedVins.push(vin);
     adapter.connectMQTT = async () => true;
     adapter.refreshToken = async () => {};
-    adapter.requestClient = /** @param {any} config */ async config => {
+    adapter.requestClient = async (config: any) => {
       requests.push(config);
       return await requestHandler(config, requests.length);
     };
@@ -308,8 +287,8 @@ describe('Startup discovery recovery and periodic telematic updates (#354)', () 
     };
   }
 
-  /** @param {Record<string, any>} [extra] */
-  function defaultStoredSession(extra = {}) {
+  /** @param [extra] */
+  function defaultStoredSession(extra: Record<string, any> = {}) {
     return {
       'cardataauth.session': {
         val: JSON.stringify({
@@ -558,5 +537,24 @@ describe('Startup discovery recovery and periodic telematic updates (#354)', () 
     expect(f.intervals[0].cleared).to.equal(true);
     expect(f.intervals[1].cleared).to.equal(true);
     expect(f.adapter.discoveryRetryTimeout).to.equal(null);
+  });
+});
+
+describe('telematic.json catalogue', () => {
+  it('is found from the TypeScript sources (same relative path as from build/)', () => {
+    const errors: string[] = [];
+    const createAdapter = loadAdapterFactory({
+      '@iobroker/adapter-core': {
+        Adapter: class {
+          log = { info() {}, warn() {}, debug() {}, error: (msg: string) => errors.push(msg) };
+          on(): void {}
+        },
+      },
+    });
+    const adapter = createAdapter();
+    adapter.initializeTelematicData();
+    expect(errors).to.deep.equal([]);
+    expect(Object.keys(adapter.description).length).to.be.greaterThan(200);
+    expect(Object.keys(adapter.states).length).to.be.greaterThan(0);
   });
 });

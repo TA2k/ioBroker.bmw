@@ -9,11 +9,12 @@ export default [
         ignores: [
             '.vscode/',
             '*.test.js',
+            '**/*.test.ts',
             'test/**/*.js',
             '*.config.mjs',
             'build',
             'dist',
-            'admin/build', 
+            'admin/build',
             'admin/words.js',
             'admin/admin.d.ts',
             'admin/blockly.js',

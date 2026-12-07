@@ -5,26 +5,30 @@
     "extends": "@tsconfig/node22/tsconfig.json",
     "compilerOptions": {
         // do not compile anything, this file is just to configure type checking
+        // the compilation is configured in tsconfig.build.json
         "noEmit": true,
 
-        // check JS files
+        // check JS files, but do not compile them => tsconfig.build.json
         "allowJs": true,
         "checkJs": true,
 
-        // This is necessary for the automatic typing of the adapter config
+        "skipLibCheck": true, // Don't report errors in 3rd party definitions
+        "noEmitOnError": true,
+        "outDir": "./build/",
+        "removeComments": true,
+        "module": "node20",
+        "moduleResolution": "node16",
+        "esModuleInterop": true,
+        // this is necessary for the automatic typing of the adapter config
         "resolveJsonModule": true,
+        "types": ["node", "mocha"],
 
-        // If you want to disable the stricter type checks (not recommended), uncomment the following line
-        // "strict": false,
-        // And enable some of those features for more fine-grained control
-        // "strictNullChecks": true,
-        // "strictPropertyInitialization": true,
-        // "strictBindCallApply": true,
-        "noImplicitAny": false,
-        // "noUnusedLocals": true,
-        // "noUnusedParameters": true,
-        "useUnknownInCatchVariables": false
+        // Full strict mode from @tsconfig/node22 (incl. noImplicitAny and useUnknownInCatchVariables)
+        "target": "ES2023",
+
+        "sourceMap": true,
+        "inlineSourceMap": false
     },
-    "include": ["**/*.js", "**/*.d.ts"],
-    "exclude": ["node_modules/**", "widgets/**"]
+    "include": ["src/**/*.ts", "test/**/*.ts", "admin/**/*.ts"],
+    "exclude": ["build/**", "node_modules/**", "widgets/**"]
 }
