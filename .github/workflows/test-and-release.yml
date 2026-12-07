@@ -38,6 +38,22 @@ jobs:
                   type-checking: true
                   lint: true
 
+            # Verify that the committed build/ matches a fresh build of src/ (ubuntu only, to avoid line-ending differences)
+            - name: Check committed build/ is up to date
+              shell: bash
+              run: |
+                  # Remove build/ first so that output files of deleted or renamed sources are detected as well
+                  rm -rf build
+                  npm run build
+                  if [ -n "$(git status --porcelain -- build)" ]; then
+                      echo "::error title=build/ is out of date::The committed build/ directory does not match a fresh build of src/. Run 'npm run build' locally and commit the updated build/ directory."
+                      echo "Differences between the committed build/ and a fresh build:"
+                      git status --porcelain -- build
+                      git --no-pager diff -- build
+                      exit 1
+                  fi
+                  echo "Committed build/ matches a fresh build of src/."
+
     # Runs adapter tests on all supported node versions and OSes
     adapter-tests:
         needs: [check-and-lint]
