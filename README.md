@@ -287,6 +287,7 @@ This adapter is available at: [https://github.com/TA2k/ioBroker.bmw](https://git
 -->
 ### **WORK IN PROGRESS**
 
+- (HombachC) enable type checking and build step in CI; fail CI if the committed `build/` does not match a fresh build of `src/`
 - (HombachC) migrate the adapter to TypeScript (sources in `src/`, compiled to `build/`); no functional changes
 - (HombachC) split `src/main.ts` into modules under `src/lib/` (auth, CarData requests/quota, vehicles, telematic container, remote API, MQTT, reverse geocoding, ABRP states); no functional changes
 
