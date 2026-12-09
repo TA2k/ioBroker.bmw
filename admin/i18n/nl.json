@@ -28,5 +28,19 @@
   "lblAbrpVehicles": "ABRP-voertuigverbindingen",
   "lblAbrpVehicleEnabled": "Ingeschakeld",
   "lblAbrpVin": "BMW VIN",
-  "lblAbrpToken": "ABRP Generic-token"
+  "lblAbrpToken": "ABRP Generic-token",
+  "txtSpritmonitorConfiguration": "Spritmonitor.de-laadlogboek",
+  "txtSpritmonitorInfo": "Optioneel wordt elke afgeronde laadbeurt als invoer in je voertuig op Spritmonitor.de opgeslagen: energie uit het net, laadniveau, kilometerstand, laadduur en laadvermogen, uit de BMW-laadgeschiedenis. Alleen laadbeurten die eindigen nadat je dit inschakelt worden verzonden. Elke laadbeurt kost één BMW CarData API-aanroep (een paar meer als de BMW-geschiedenis achterloopt), een paar minuten na het loskoppelen; daarom moet de MQTT-stream de status van de laadaansluiting bevatten. Je hebt een gratis account op Spritmonitor.de nodig met het voertuig toegevoegd (brandstof Electricity, met de accucapaciteit) en een API-token: Change password → API Access Tokens → Create new token. Laat de voertuig-ID leeg als het account één elektrisch voertuig heeft; vul anders het nummer uit het adres van de voertuigpagina in.",
+  "lblSpritmonitorEnabled": "Laadbeurten naar Spritmonitor.de sturen",
+  "hlpSpritmonitorEnabled": "Eén BMW CarData API-aanroep per afgeronde laadbeurt, een paar minuten na het loskoppelen.",
+  "lblSpritmonitorVehicles": "Spritmonitor-voertuigen",
+  "lblSpritmonitorVehicleEnabled": "Actief",
+  "lblSpritmonitorVin": "BMW-VIN",
+  "lblSpritmonitorToken": "Spritmonitor-API-token",
+  "lblSpritmonitorVehicle": "Spritmonitor-voertuig-ID (optioneel)",
+  "txtSpritmonitorExtras": "Thuisprijs: een laadbeurt binnen 200 m van de eigen locatie van ioBroker (Systeeminstellingen → Hoofdinstellingen) krijgt energie × prijs als kosten; andere laadbeurten krijgen er geen. Locatie: stuurt ook de positie van de laadbeurt, een kort adres en, buiten de deur, de exploitant van de laadpaal. Op Spritmonitor.de zie alleen jij deze gegevens; de openbare voertuigpagina toont ze nooit.",
+  "lblSpritmonitorCurrency": "Valuta van de thuisprijzen",
+  "hlpSpritmonitorCurrency": "ISO-code zoals op Spritmonitor.de, bijv. EUR, CHF, GBP",
+  "lblSpritmonitorPrice": "Thuisprijs per kWh (optioneel)",
+  "lblSpritmonitorLocation": "Locatie"
 }

@@ -6,6 +6,7 @@ import Json2iob from 'json2iob';
 import axiosRetry from 'axios-retry';
 import type * as mqtt from 'mqtt';
 import type { AbrpStatusEvent, AbrpTelemetryService } from './lib/abrp';
+import type { SpritmonitorService, SpritmonitorStatusEvent } from './lib/spritmonitor';
 import type {
   BmwSession,
   DescriptionMap,
@@ -25,6 +26,7 @@ import { API_QUOTA_LIMIT } from './lib/cardataApi';
 import * as geocode from './lib/geocode';
 import * as mqttStream from './lib/mqttStream';
 import * as remoteApi from './lib/remoteApi';
+import * as spritmonitorStates from './lib/spritmonitorStates';
 import * as telematicCatalogue from './lib/telematicCatalogue';
 import * as telematicContainer from './lib/telematicContainer';
 import * as vehicles from './lib/vehicles';
@@ -53,6 +55,9 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
   // Optional ABRP live telemetry service
   abrp: AbrpTelemetryService | null = null;
   abrpConnectedVins = new Set<string>();
+
+  // Optional Spritmonitor.de charging log
+  spritmonitor: SpritmonitorService | null = null;
 
   // API quota tracking
   apiCalls: number[] = [];
@@ -116,6 +121,11 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
     void this.setState('info.mqttConnected', false, true);
 
     await this.initializeAbrp();
+    try {
+      await this.initializeSpritmonitor();
+    } catch (error) {
+      this.log.warn(`Spritmonitor charging log could not start: ${errorMessage(error)}`);
+    }
 
     // Validate configuration
     if (!this.config.clientId) {
@@ -373,6 +383,36 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
     } catch (error) {
       this.log.warn(`ABRP telemetry processing failed for ${vin}: ${errorMessage(error)}`);
     }
+
+    try {
+      this.spritmonitor?.handleTelemetry(vin, data);
+    } catch (error) {
+      this.log.warn(`Spritmonitor processing failed for ${vin}: ${errorMessage(error)}`);
+    }
+  }
+
+  /** Initialize the optional Spritmonitor charging log without affecting BMW startup. */
+  initializeSpritmonitor(): Promise<void> {
+    return spritmonitorStates.initializeSpritmonitor(this);
+  }
+
+  /**
+   * Create Spritmonitor status and check-now states for a configured VIN.
+   *
+   * @param vin - Vehicle VIN.
+   */
+  createSpritmonitorStates(vin: string): Promise<void> {
+    return spritmonitorStates.createSpritmonitorStates(this, vin);
+  }
+
+  /**
+   * Reflect a Spritmonitor event in ioBroker states.
+   *
+   * @param vin - Vehicle VIN.
+   * @param event - Status event.
+   */
+  updateSpritmonitorStatus(vin: string, event: SpritmonitorStatusEvent): Promise<void> {
+    return spritmonitorStates.updateSpritmonitorStatus(this, vin, event);
   }
 
   /** Queue one last-known SoC per configured vehicle after an adapter restart. */
@@ -614,6 +654,11 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
         this.abrp = null;
       }
 
+      if (this.spritmonitor) {
+        this.spritmonitor.stop();
+        this.spritmonitor = null;
+      }
+
       // Close MQTT connection
       if (this.mqtt) {
         this.mqtt.end();
@@ -646,6 +691,16 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
         const result = this.abrp?.sendNow(vin) ?? { queued: false, reason: 'not-configured' };
         if (!result.queued) {
           this.log.warn(`ABRP sendNow for ${vin} was not queued: ${result.reason}`);
+        }
+        await this.setStateAsync(id, false, true);
+        return;
+      }
+
+      if (id.endsWith('.spritmonitor.checkNow')) {
+        const idParts = id.split('.');
+        const vin = idParts[idParts.length - 3];
+        if (!this.spritmonitor?.checkNow(vin)) {
+          this.log.warn(`Spritmonitor checkNow for ${vin} ignored: the vehicle is not configured for Spritmonitor`);
         }
         await this.setStateAsync(id, false, true);
         return;

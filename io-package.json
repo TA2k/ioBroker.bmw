@@ -164,11 +164,13 @@
   },
   "encryptedNative": [
     "abrpApiKey",
-    "abrpVehicles.token"
+    "abrpVehicles.token",
+    "spritmonitorVehicles.token"
   ],
   "protectedNative": [
     "abrpApiKey",
-    "abrpVehicles.token"
+    "abrpVehicles.token",
+    "spritmonitorVehicles.token"
   ],
   "native": {
     "clientId": "",
@@ -179,7 +181,10 @@
     "reducedContainer": false,
     "abrpEnabled": false,
     "abrpApiKey": "",
-    "abrpVehicles": []
+    "abrpVehicles": [],
+    "spritmonitorEnabled": false,
+    "spritmonitorCurrency": "EUR",
+    "spritmonitorVehicles": []
   },
   "objects": [],
   "instanceObjects": [

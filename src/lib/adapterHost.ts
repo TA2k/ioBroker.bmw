@@ -12,6 +12,7 @@ import type { AxiosInstance, AxiosRequestConfig, AxiosResponse } from 'axios';
 import type Json2iob from 'json2iob';
 import type * as mqtt from 'mqtt';
 import type { AbrpStatusEvent, AbrpTelemetryService } from './abrp';
+import type { SpritmonitorService, SpritmonitorStatusEvent } from './spritmonitor';
 import type {
   BmwSession,
   DescriptionMap,
@@ -31,6 +32,8 @@ type IoBrokerAdapterApi = Pick<
   | 'setState'
   | 'setStateAsync'
   | 'getStateAsync'
+  | 'getStatesAsync'
+  | 'getForeignObjectAsync'
   | 'extendObject'
   | 'getObjectAsync'
   | 'delObjectAsync'
@@ -59,6 +62,8 @@ export interface BmwAdapterHost extends IoBrokerAdapterApi {
   abrp: AbrpTelemetryService | null;
   /** VINs for which ABRP already accepted telemetry in this run. */
   abrpConnectedVins: Set<string>;
+  /** Optional Spritmonitor charging log. */
+  spritmonitor: SpritmonitorService | null;
   /** Timestamps of recent CarData API calls (rolling 24 h quota). */
   apiCalls: number[];
   /** Epoch ms until which CarData REST calls are paused after CU-429. */
@@ -193,4 +198,17 @@ export interface BmwAdapterHost extends IoBrokerAdapterApi {
    * @param event - Delivery event.
    */
   updateAbrpStatus(vin: string, event: AbrpStatusEvent): Promise<void>;
+  /**
+   * Create the Spritmonitor states of a vehicle.
+   *
+   * @param vin - Vehicle VIN.
+   */
+  createSpritmonitorStates(vin: string): Promise<void>;
+  /**
+   * Reflect a Spritmonitor event in states.
+   *
+   * @param vin - Vehicle VIN.
+   * @param event - Status event.
+   */
+  updateSpritmonitorStatus(vin: string, event: SpritmonitorStatusEvent): Promise<void>;
 }

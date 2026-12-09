@@ -28,5 +28,19 @@
   "lblAbrpVehicles": "Połączenia pojazdów ABRP",
   "lblAbrpVehicleEnabled": "Włączone",
   "lblAbrpVin": "VIN BMW",
-  "lblAbrpToken": "Token Generic ABRP"
+  "lblAbrpToken": "Token Generic ABRP",
+  "txtSpritmonitorConfiguration": "Dziennik ładowań w Spritmonitor.de",
+  "txtSpritmonitorInfo": "Opcjonalnie każde zakończone ładowanie jest zapisywane jako wpis w Twoim pojeździe na Spritmonitor.de: energia pobrana z sieci, poziom naładowania, stan licznika, czas i moc ładowania, z historii ładowania BMW. Wysyłane są tylko ładowania zakończone po włączeniu tej opcji. Każde ładowanie kosztuje jedno wywołanie API BMW CarData (kilka więcej, jeśli historia BMW się spóźnia), kilka minut po odłączeniu kabla, dlatego strumień MQTT musi zawierać stan gniazda ładowania. Potrzebne jest bezpłatne konto na Spritmonitor.de z dodanym pojazdem (paliwo Electricity, z pojemnością akumulatora) i token API: Change password → API Access Tokens → Create new token. Pozostaw ID pojazdu puste, jeśli konto ma jeden pojazd elektryczny; w przeciwnym razie wpisz numer z adresu strony pojazdu.",
+  "lblSpritmonitorEnabled": "Wysyłaj ładowania do Spritmonitor.de",
+  "hlpSpritmonitorEnabled": "Jedno wywołanie API BMW CarData na każde zakończone ładowanie, kilka minut po odłączeniu kabla.",
+  "lblSpritmonitorVehicles": "Pojazdy w Spritmonitor",
+  "lblSpritmonitorVehicleEnabled": "Aktywny",
+  "lblSpritmonitorVin": "VIN BMW",
+  "lblSpritmonitorToken": "Token API Spritmonitor",
+  "lblSpritmonitorVehicle": "ID pojazdu w Spritmonitor (opcjonalnie)",
+  "txtSpritmonitorExtras": "Cena w domu: ładowanie w promieniu 200 m od lokalizacji ioBroker (Ustawienia systemowe → Ustawienia główne) dostaje koszt energia × cena; inne ładowania nie dostają kosztu. Lokalizacja: wysyła też pozycję ładowania, krótki adres i, poza domem, operatora ładowarki. Na Spritmonitor.de widzisz je tylko Ty; publiczna strona pojazdu nigdy ich nie pokazuje.",
+  "lblSpritmonitorCurrency": "Waluta cen w domu",
+  "hlpSpritmonitorCurrency": "Kod ISO jak na Spritmonitor.de, np. EUR, CHF, GBP",
+  "lblSpritmonitorPrice": "Cena w domu za kWh (opcjonalnie)",
+  "lblSpritmonitorLocation": "Lokalizacja"
 }

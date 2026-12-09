@@ -28,5 +28,19 @@
   "lblAbrpVehicles": "ABRP-Fahrzeugverbindungen",
   "lblAbrpVehicleEnabled": "Aktiv",
   "lblAbrpVin": "BMW-FIN",
-  "lblAbrpToken": "ABRP Generic Token"
+  "lblAbrpToken": "ABRP Generic Token",
+  "txtSpritmonitorConfiguration": "Spritmonitor.de-Ladeprotokoll",
+  "txtSpritmonitorInfo": "Optional wird jede abgeschlossene Ladung als Eintrag in Ihrem Fahrzeug auf Spritmonitor.de gespeichert: Energie aus dem Netz, Ladestand, Kilometerstand, Ladedauer und Ladeleistung aus der BMW-Ladehistorie. Gesendet werden nur Ladungen, die nach dem Einschalten enden. Jede Ladung kostet einen BMW-CarData-API-Aufruf (einige mehr, wenn die BMW-Historie verspätet ist), wenige Minuten nach dem Abstecken; der MQTT-Stream muss dafür den Status des Ladeanschlusses enthalten. Benötigt werden ein kostenloses Konto auf Spritmonitor.de mit dem angelegten Fahrzeug (Kraftstoff Strom, mit Akkukapazität) und ein API-Token: Passwort ändern → API Zugriffstokens → Neuen Token erzeugen. Die Fahrzeug-ID bleibt leer, wenn das Konto ein Elektrofahrzeug hat; sonst die Zahl aus der Adresse der Fahrzeugseite eintragen.",
+  "lblSpritmonitorEnabled": "Ladungen an Spritmonitor.de senden",
+  "hlpSpritmonitorEnabled": "Ein BMW-CarData-API-Aufruf pro abgeschlossener Ladung, wenige Minuten nach dem Abstecken.",
+  "lblSpritmonitorVehicles": "Spritmonitor-Fahrzeuge",
+  "lblSpritmonitorVehicleEnabled": "Aktiv",
+  "lblSpritmonitorVin": "BMW-FIN",
+  "lblSpritmonitorToken": "Spritmonitor-API-Token",
+  "lblSpritmonitorVehicle": "Spritmonitor-Fahrzeug-ID (optional)",
+  "txtSpritmonitorExtras": "Heimpreis: Eine Ladung im Umkreis von 200 m um den eigenen Standort von ioBroker (Systemeinstellungen → Haupteinstellungen) bekommt Energie × Preis als Kosten; andere Ladungen bekommen keine. Standort: sendet zusätzlich die Position der Ladung, eine kurze Adresse und unterwegs den Ladesäulenbetreiber. Auf Spritmonitor.de sehen nur Sie diese Angaben; die öffentliche Fahrzeugseite zeigt sie nie.",
+  "lblSpritmonitorCurrency": "Währung der Heimpreise",
+  "hlpSpritmonitorCurrency": "ISO-Code wie auf Spritmonitor.de, z. B. EUR, CHF, GBP",
+  "lblSpritmonitorPrice": "Heimpreis pro kWh (optional)",
+  "lblSpritmonitorLocation": "Standort"
 }
