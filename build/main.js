@@ -48,6 +48,7 @@ const cardataApi_1 = require("./lib/cardataApi");
 const geocode = __importStar(require("./lib/geocode"));
 const mqttStream = __importStar(require("./lib/mqttStream"));
 const remoteApi = __importStar(require("./lib/remoteApi"));
+const spritmonitorStates = __importStar(require("./lib/spritmonitorStates"));
 const telematicCatalogue = __importStar(require("./lib/telematicCatalogue"));
 const telematicContainer = __importStar(require("./lib/telematicContainer"));
 const vehicles = __importStar(require("./lib/vehicles"));
@@ -66,6 +67,7 @@ class Bmw extends utils.Adapter {
     mqtt = null;
     abrp = null;
     abrpConnectedVins = new Set();
+    spritmonitor = null;
     apiCalls = [];
     carDataQuotaBlockedUntil = 0;
     containerId = null;
@@ -105,6 +107,12 @@ class Bmw extends utils.Adapter {
         void this.setState('info.connection', false, true);
         void this.setState('info.mqttConnected', false, true);
         await this.initializeAbrp();
+        try {
+            await this.initializeSpritmonitor();
+        }
+        catch (error) {
+            this.log.warn(`Spritmonitor charging log could not start: ${(0, errors_1.errorMessage)(error)}`);
+        }
         if (!this.config.clientId) {
             this.log.error(`BMW CarData Client ID not configured! Please set up in adapter settings.`);
             this.log.info(`Visit BMW ConnectedDrive portal, go to CarData section, and generate a client ID`);
@@ -295,6 +303,21 @@ class Bmw extends utils.Adapter {
         catch (error) {
             this.log.warn(`ABRP telemetry processing failed for ${vin}: ${(0, errors_1.errorMessage)(error)}`);
         }
+        try {
+            this.spritmonitor?.handleTelemetry(vin, data);
+        }
+        catch (error) {
+            this.log.warn(`Spritmonitor processing failed for ${vin}: ${(0, errors_1.errorMessage)(error)}`);
+        }
+    }
+    initializeSpritmonitor() {
+        return spritmonitorStates.initializeSpritmonitor(this);
+    }
+    createSpritmonitorStates(vin) {
+        return spritmonitorStates.createSpritmonitorStates(this, vin);
+    }
+    updateSpritmonitorStatus(vin, event) {
+        return spritmonitorStates.updateSpritmonitorStatus(this, vin, event);
     }
     seedAbrpFromStoredStates() {
         return abrpStates.seedAbrpFromStoredStates(this);
@@ -380,6 +403,10 @@ class Bmw extends utils.Adapter {
                 this.abrp.stop();
                 this.abrp = null;
             }
+            if (this.spritmonitor) {
+                this.spritmonitor.stop();
+                this.spritmonitor = null;
+            }
             if (this.mqtt) {
                 this.mqtt.end();
                 this.mqtt = null;
@@ -401,6 +428,15 @@ class Bmw extends utils.Adapter {
                 const result = this.abrp?.sendNow(vin) ?? { queued: false, reason: 'not-configured' };
                 if (!result.queued) {
                     this.log.warn(`ABRP sendNow for ${vin} was not queued: ${result.reason}`);
+                }
+                await this.setStateAsync(id, false, true);
+                return;
+            }
+            if (id.endsWith('.spritmonitor.checkNow')) {
+                const idParts = id.split('.');
+                const vin = idParts[idParts.length - 3];
+                if (!this.spritmonitor?.checkNow(vin)) {
+                    this.log.warn(`Spritmonitor checkNow for ${vin} ignored: the vehicle is not configured for Spritmonitor`);
                 }
                 await this.setStateAsync(id, false, true);
                 return;

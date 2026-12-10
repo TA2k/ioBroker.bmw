@@ -28,5 +28,19 @@
   "lblAbrpVehicles": "Conexiones de vehículos ABRP",
   "lblAbrpVehicleEnabled": "Activado",
   "lblAbrpVin": "VIN BMW",
-  "lblAbrpToken": "Token Generic de ABRP"
+  "lblAbrpToken": "Token Generic de ABRP",
+  "txtSpritmonitorConfiguration": "Registro de cargas en Spritmonitor.de",
+  "txtSpritmonitorInfo": "Opcionalmente, cada carga terminada se guarda como una entrada en su vehículo en Spritmonitor.de: energía tomada de la red, nivel de carga, cuentakilómetros, duración y potencia de carga, según el historial de carga de BMW. Solo se envían las cargas que terminan después de activarlo. Cada carga cuesta una llamada a la API BMW CarData (algunas más si el historial de BMW se retrasa), unos minutos después de desenchufar; por eso el flujo MQTT debe incluir el estado del conector de carga. Necesita una cuenta gratuita en Spritmonitor.de con el vehículo añadido (combustible Electricidad, con la capacidad de la batería) y un token de API: Cambiar contraseña → Fichas de acceso a la API → Crear nueva ficha. Deje vacío el ID del vehículo si la cuenta tiene un solo vehículo eléctrico; si no, introduzca el número de la dirección de la página del vehículo.",
+  "lblSpritmonitorEnabled": "Enviar las cargas a Spritmonitor.de",
+  "hlpSpritmonitorEnabled": "Una llamada a la API BMW CarData por carga terminada, unos minutos después de desenchufar.",
+  "lblSpritmonitorVehicles": "Vehículos de Spritmonitor",
+  "lblSpritmonitorVehicleEnabled": "Activo",
+  "lblSpritmonitorVin": "VIN de BMW",
+  "lblSpritmonitorToken": "Token de API de Spritmonitor",
+  "lblSpritmonitorVehicle": "ID del vehículo en Spritmonitor (opcional)",
+  "txtSpritmonitorExtras": "Precio en casa: una carga a menos de 200 m de la ubicación de ioBroker (Configuración del sistema → Configuración principal) recibe energía × precio como coste; las demás cargas no reciben ninguno. Ubicación: envía también la posición de la carga, una dirección corta y, fuera de casa, el operador del punto de carga. En Spritmonitor.de solo usted los ve; la página pública del vehículo nunca los muestra.",
+  "lblSpritmonitorCurrency": "Moneda de los precios en casa",
+  "hlpSpritmonitorCurrency": "Código ISO como en Spritmonitor.de, p. ej. EUR, CHF, GBP",
+  "lblSpritmonitorPrice": "Precio en casa por kWh (opcional)",
+  "lblSpritmonitorLocation": "Ubicación"
 }

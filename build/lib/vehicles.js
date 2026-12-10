@@ -115,6 +115,7 @@ async function createVehicleStates(adapter, vin) {
         native: {},
     });
     await adapter.createAbrpStates(vin);
+    await adapter.createSpritmonitorStates(vin);
     await adapter.extendObject(`${vin}.lastStreamViaAPIUpdate`, {
         type: 'state',
         common: {

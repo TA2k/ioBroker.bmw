@@ -28,5 +28,19 @@
   "lblAbrpVehicles": "ABRP车辆连接",
   "lblAbrpVehicleEnabled": "启用",
   "lblAbrpVin": "BMW VIN",
-  "lblAbrpToken": "ABRP Generic令牌"
+  "lblAbrpToken": "ABRP Generic令牌",
+  "txtSpritmonitorConfiguration": "Spritmonitor.de 充电记录",
+  "txtSpritmonitorInfo": "可选：将每次完成的充电作为一条记录保存到您在 Spritmonitor.de 上的车辆中：取自电网的电量、电量百分比、里程、充电时长和充电功率，数据来自 BMW 充电历史。只发送在启用后结束的充电。每次充电消耗一次 BMW CarData API 调用（若 BMW 历史延迟则多几次），在拔下充电线几分钟后进行，因此 MQTT 数据流必须包含充电接口状态。您需要一个免费的 Spritmonitor.de 账户并已添加车辆（燃料类型 Electricity，填写电池容量），以及一个 API 令牌：Change password → API Access Tokens → Create new token。如果账户只有一辆电动车，车辆 ID 可留空；否则请填写车辆页面地址中的数字。",
+  "lblSpritmonitorEnabled": "将充电发送到 Spritmonitor.de",
+  "hlpSpritmonitorEnabled": "每次完成的充电调用一次 BMW CarData API，在拔下充电线几分钟后进行。",
+  "lblSpritmonitorVehicles": "Spritmonitor 车辆",
+  "lblSpritmonitorVehicleEnabled": "启用",
+  "lblSpritmonitorVin": "BMW VIN",
+  "lblSpritmonitorToken": "Spritmonitor API 令牌",
+  "lblSpritmonitorVehicle": "Spritmonitor 车辆 ID（可选）",
+  "txtSpritmonitorExtras": "家中电价：在 ioBroker 自身位置（系统设置 → 主要设置）200 米范围内的充电，以电量 × 电价作为费用；其他充电不带费用。位置：同时发送充电位置、简短地址，以及在外充电时的充电桩运营商。在 Spritmonitor.de 上只有您能看到这些信息；公开的车辆页面从不显示。",
+  "lblSpritmonitorCurrency": "家中电价的货币",
+  "hlpSpritmonitorCurrency": "与 Spritmonitor.de 相同的 ISO 代码，例如 EUR、CHF、GBP",
+  "lblSpritmonitorPrice": "家中每 kWh 电价（可选）",
+  "lblSpritmonitorLocation": "位置"
 }

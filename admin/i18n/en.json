@@ -28,5 +28,19 @@
   "lblAbrpVehicles": "ABRP vehicle connections",
   "lblAbrpVehicleEnabled": "Enabled",
   "lblAbrpVin": "BMW VIN",
-  "lblAbrpToken": "ABRP Generic token"
+  "lblAbrpToken": "ABRP Generic token",
+  "txtSpritmonitorConfiguration": "Spritmonitor.de charging log",
+  "txtSpritmonitorInfo": "Optionally file each finished charge as an entry in your vehicle on Spritmonitor.de: energy from the grid, charge level, odometer, charging time and power, taken from BMW's charging history. Only charges that end after you switch this on are sent. Each charge costs one BMW CarData API call (a few more if BMW's history is late), made a few minutes after the cable is unplugged, so the MQTT stream must include the charging port status. You need a free Spritmonitor.de account with the car added (fuel type Electricity, with its battery capacity) and an API token: Change password → API Access Tokens → Create new token. Leave the vehicle id empty if the account has one electric vehicle; otherwise enter the number from the vehicle's page address.",
+  "lblSpritmonitorEnabled": "Send charges to Spritmonitor.de",
+  "hlpSpritmonitorEnabled": "One BMW CarData API call per finished charge, a few minutes after unplugging.",
+  "lblSpritmonitorVehicles": "Spritmonitor vehicles",
+  "lblSpritmonitorVehicleEnabled": "Enabled",
+  "lblSpritmonitorVin": "BMW VIN",
+  "lblSpritmonitorToken": "Spritmonitor API token",
+  "lblSpritmonitorVehicle": "Spritmonitor vehicle id (optional)",
+  "txtSpritmonitorExtras": "Home price: a charge within 200 m of ioBroker's own location (System settings → Main settings) gets energy × price as its cost; other charges get none. Location: also sends the charge's position, a short address and, away from home, the charge point operator. On Spritmonitor.de only you see them; the public vehicle page never shows them.",
+  "lblSpritmonitorCurrency": "Currency of the home prices",
+  "hlpSpritmonitorCurrency": "ISO code as on Spritmonitor.de, e.g. EUR, CHF, GBP",
+  "lblSpritmonitorPrice": "Home price per kWh (optional)",
+  "lblSpritmonitorLocation": "Location"
 }

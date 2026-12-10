@@ -28,5 +28,19 @@
   "lblAbrpVehicles": "Підключення автомобілів ABRP",
   "lblAbrpVehicleEnabled": "Увімкнено",
   "lblAbrpVin": "VIN BMW",
-  "lblAbrpToken": "Токен Generic ABRP"
+  "lblAbrpToken": "Токен Generic ABRP",
+  "txtSpritmonitorConfiguration": "Журнал заряджань Spritmonitor.de",
+  "txtSpritmonitorInfo": "За бажанням кожне завершене заряджання зберігається як запис у вашому автомобілі на Spritmonitor.de: енергія з мережі, рівень заряду, пробіг, тривалість і потужність заряджання з історії заряджань BMW. Надсилаються лише заряджання, що завершилися після ввімкнення цієї функції. Кожне заряджання коштує один виклик API BMW CarData (трохи більше, якщо історія BMW запізнюється) через кілька хвилин після від'єднання кабелю, тому потік MQTT має містити стан зарядного роз'єму. Потрібні безкоштовний обліковий запис на Spritmonitor.de з доданим автомобілем (пальне Electricity, з ємністю батареї) і токен API: Change password → API Access Tokens → Create new token. Залиште ID автомобіля порожнім, якщо в обліковому записі один електромобіль; інакше вкажіть число з адреси сторінки автомобіля.",
+  "lblSpritmonitorEnabled": "Надсилати заряджання до Spritmonitor.de",
+  "hlpSpritmonitorEnabled": "Один виклик API BMW CarData на кожне завершене заряджання, через кілька хвилин після від'єднання кабелю.",
+  "lblSpritmonitorVehicles": "Автомобілі Spritmonitor",
+  "lblSpritmonitorVehicleEnabled": "Увімкнено",
+  "lblSpritmonitorVin": "VIN BMW",
+  "lblSpritmonitorToken": "Токен API Spritmonitor",
+  "lblSpritmonitorVehicle": "ID автомобіля Spritmonitor (необов'язково)",
+  "txtSpritmonitorExtras": "Домашня ціна: заряджання в межах 200 м від розташування ioBroker (Системні налаштування → Основні налаштування) отримує вартість енергія × ціна; інші заряджання — жодної. Розташування: додатково надсилає координати заряджання, коротку адресу та, поза домом, оператора зарядної станції. На Spritmonitor.de їх бачите лише ви; публічна сторінка автомобіля їх ніколи не показує.",
+  "lblSpritmonitorCurrency": "Валюта домашніх цін",
+  "hlpSpritmonitorCurrency": "Код ISO як на Spritmonitor.de, наприклад EUR, CHF, GBP",
+  "lblSpritmonitorPrice": "Домашня ціна за кВт·год (необов'язково)",
+  "lblSpritmonitorLocation": "Розташування"
 }

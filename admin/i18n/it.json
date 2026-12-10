@@ -28,5 +28,19 @@
   "lblAbrpVehicles": "Connessioni veicoli ABRP",
   "lblAbrpVehicleEnabled": "Abilitato",
   "lblAbrpVin": "VIN BMW",
-  "lblAbrpToken": "Token Generic ABRP"
+  "lblAbrpToken": "Token Generic ABRP",
+  "txtSpritmonitorConfiguration": "Registro ricariche Spritmonitor.de",
+  "txtSpritmonitorInfo": "Facoltativamente, ogni ricarica terminata viene registrata come voce nel tuo veicolo su Spritmonitor.de: energia prelevata dalla rete, livello di carica, contachilometri, durata e potenza di ricarica, dallo storico ricariche BMW. Vengono inviate solo le ricariche che terminano dopo l'attivazione. Ogni ricarica costa una chiamata all'API BMW CarData (qualcuna in più se lo storico BMW è in ritardo), pochi minuti dopo aver scollegato il cavo; per questo il flusso MQTT deve includere lo stato della presa di ricarica. Servono un account gratuito su Spritmonitor.de con il veicolo aggiunto (carburante Electricity, con la capacità della batteria) e un token API: Change password → API Access Tokens → Create new token. Lascia vuoto l'ID del veicolo se l'account ha un solo veicolo elettrico; altrimenti inserisci il numero dall'indirizzo della pagina del veicolo.",
+  "lblSpritmonitorEnabled": "Invia le ricariche a Spritmonitor.de",
+  "hlpSpritmonitorEnabled": "Una chiamata all'API BMW CarData per ogni ricarica terminata, pochi minuti dopo aver scollegato il cavo.",
+  "lblSpritmonitorVehicles": "Veicoli Spritmonitor",
+  "lblSpritmonitorVehicleEnabled": "Attivo",
+  "lblSpritmonitorVin": "VIN BMW",
+  "lblSpritmonitorToken": "Token API Spritmonitor",
+  "lblSpritmonitorVehicle": "ID veicolo Spritmonitor (facoltativo)",
+  "txtSpritmonitorExtras": "Prezzo a casa: una ricarica entro 200 m dalla posizione di ioBroker (Impostazioni di sistema → Impostazioni principali) riceve energia × prezzo come costo; le altre ricariche nessuno. Posizione: invia anche la posizione della ricarica, un indirizzo breve e, fuori casa, l'operatore della colonnina. Su Spritmonitor.de li vedi solo tu; la pagina pubblica del veicolo non li mostra mai.",
+  "lblSpritmonitorCurrency": "Valuta dei prezzi a casa",
+  "hlpSpritmonitorCurrency": "Codice ISO come su Spritmonitor.de, es. EUR, CHF, GBP",
+  "lblSpritmonitorPrice": "Prezzo a casa per kWh (facoltativo)",
+  "lblSpritmonitorLocation": "Posizione"
 }

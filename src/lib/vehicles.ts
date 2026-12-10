@@ -12,6 +12,7 @@ export type VehiclesHost = Pick<
   | 'cleanObjects'
   | 'config'
   | 'createAbrpStates'
+  | 'createSpritmonitorStates'
   | 'createVehicleStates'
   | 'delObjectAsync'
   | 'discoverySucceeded'
@@ -177,6 +178,7 @@ export async function createVehicleStates(adapter: VehiclesHost, vin: string): P
   });
 
   await adapter.createAbrpStates(vin);
+  await adapter.createSpritmonitorStates(vin);
 
   // Create lastAPIUpdate state for telematic API updates
   await adapter.extendObject(`${vin}.lastStreamViaAPIUpdate`, {

@@ -200,6 +200,115 @@
         }
       ]
     },
+    "_spritmonitor_header": {
+      "type": "header",
+      "text": "txtSpritmonitorConfiguration",
+      "size": 4
+    },
+    "_spritmonitor_info": {
+      "type": "staticText",
+      "text": "txtSpritmonitorInfo",
+      "newLine": true,
+      "xs": 12,
+      "sm": 12,
+      "md": 12,
+      "lg": 12,
+      "xl": 12
+    },
+    "spritmonitorEnabled": {
+      "type": "checkbox",
+      "label": "lblSpritmonitorEnabled",
+      "help": "hlpSpritmonitorEnabled",
+      "default": false,
+      "newLine": true,
+      "xs": 12,
+      "sm": 12,
+      "md": 6,
+      "lg": 6,
+      "xl": 6
+    },
+    "spritmonitorCurrency": {
+      "type": "text",
+      "label": "lblSpritmonitorCurrency",
+      "help": "hlpSpritmonitorCurrency",
+      "default": "EUR",
+      "hidden": "data.spritmonitorEnabled !== true",
+      "xs": 12,
+      "sm": 12,
+      "md": 6,
+      "lg": 6,
+      "xl": 6
+    },
+    "spritmonitorVehicles": {
+      "type": "table",
+      "label": "lblSpritmonitorVehicles",
+      "hidden": "data.spritmonitorEnabled !== true",
+      "uniqueColumns": ["vin"],
+      "newLine": true,
+      "xs": 12,
+      "sm": 12,
+      "md": 12,
+      "lg": 12,
+      "xl": 12,
+      "items": [
+        {
+          "type": "checkbox",
+          "attr": "enabled",
+          "title": "lblSpritmonitorVehicleEnabled",
+          "default": true,
+          "width": "10%"
+        },
+        {
+          "type": "text",
+          "attr": "vin",
+          "title": "lblSpritmonitorVin",
+          "default": "",
+          "width": "20%"
+        },
+        {
+          "type": "password",
+          "attr": "token",
+          "title": "lblSpritmonitorToken",
+          "default": "",
+          "width": "35%"
+        },
+        {
+          "type": "text",
+          "attr": "vehicle",
+          "title": "lblSpritmonitorVehicle",
+          "default": "",
+          "width": "15%"
+        },
+        {
+          "type": "text",
+          "attr": "price",
+          "title": "lblSpritmonitorPrice",
+          "default": "",
+          "width": "12%"
+        },
+        {
+          "type": "checkbox",
+          "attr": "location",
+          "title": "lblSpritmonitorLocation",
+          "default": false,
+          "width": "8%"
+        }
+      ]
+    },
+    "_spritmonitor_extras": {
+      "type": "staticText",
+      "text": "txtSpritmonitorExtras",
+      "hidden": "data.spritmonitorEnabled !== true",
+      "style": {
+        "fontSize": "smaller"
+      },
+      "newLine": true,
+      "xs": 12,
+      "sm": 12,
+      "md": 12,
+      "lg": 12,
+      "xl": 12
+    },
     "_api_endpoints": {
       "type": "header",
       "text": "txtApiEndpoints",
