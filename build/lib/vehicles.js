@@ -4,6 +4,7 @@ exports.getVehiclesv2 = getVehiclesv2;
 exports.createVehicleStates = createVehicleStates;
 exports.cleanObjects = cleanObjects;
 const errors_1 = require("./errors");
+const logLevel_1 = require("./logLevel");
 async function getVehiclesv2(adapter, firstStart) {
     const headers = {
         Authorization: `Bearer ${adapter.session.access_token}`,
@@ -18,7 +19,9 @@ async function getVehiclesv2(adapter, firstStart) {
         headers: headers,
     }, 'fetch vehicle mappings')
         .then(async (res) => {
-        adapter.log.debug(JSON.stringify(res.data));
+        if ((0, logLevel_1.isDebugLogEnabled)(adapter.log)) {
+            adapter.log.debug(JSON.stringify(res.data));
+        }
         const mappings = res.data;
         if (!Array.isArray(mappings)) {
             adapter.log.warn('Unexpected BMW CarData vehicle mappings response');

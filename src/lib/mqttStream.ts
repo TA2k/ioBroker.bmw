@@ -5,6 +5,7 @@ import * as mqtt from 'mqtt';
 import type { BmwAdapterHost } from './adapterHost';
 import type { StreamMessage } from './types';
 import { errorMessage } from './errors';
+import { isDebugLogEnabled } from './logLevel';
 
 /** Adapter members used for MQTT streaming. */
 export type MqttStreamHost = Pick<
@@ -155,7 +156,9 @@ export async function connectMQTT(adapter: MqttStreamHost): Promise<boolean> {
 export async function handleMQTTMessage(adapter: MqttStreamHost, topic: string, message: Buffer): Promise<void> {
   try {
     const data = JSON.parse(message.toString()) as StreamMessage;
-    adapter.log.debug(`MQTT message on ${topic}: ${JSON.stringify(data)}`);
+    if (isDebugLogEnabled(adapter.log)) {
+      adapter.log.debug(`MQTT message on ${topic}: ${JSON.stringify(data)}`);
+    }
     const topicParts = topic.split('/');
 
     if (topicParts.length >= 2) {

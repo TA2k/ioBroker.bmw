@@ -38,6 +38,7 @@ exports.refreshToken = refreshToken;
 const crypto = __importStar(require("node:crypto"));
 const qs = __importStar(require("qs"));
 const errors_1 = require("./errors");
+const logLevel_1 = require("./logLevel");
 async function login(adapter) {
     if (!adapter.config.clientId) {
         adapter.log.error(`BMW CarData Client ID not configured! Please set up in adapter settings.`);
@@ -57,7 +58,9 @@ async function login(adapter) {
             code_challenge: codeChallenge,
             code_challenge_method: 'S256',
         };
-        adapter.log.debug(`Device code request data: ${JSON.stringify(requestData)}`);
+        if ((0, logLevel_1.isDebugLogEnabled)(adapter.log)) {
+            adapter.log.debug(`Device code request data: ${JSON.stringify(requestData)}`);
+        }
         const deviceResponse = await adapter
             .requestClient({
             method: 'post',
@@ -69,7 +72,9 @@ async function login(adapter) {
             data: requestData,
         })
             .then(res => {
-            adapter.log.debug(`Device code response: ${JSON.stringify(res.data)}`);
+            if ((0, logLevel_1.isDebugLogEnabled)(adapter.log)) {
+                adapter.log.debug(`Device code response: ${JSON.stringify(res.data)}`);
+            }
             return res;
         })
             .catch((caught) => {
@@ -135,7 +140,9 @@ async function login(adapter) {
                     device_code: device_code,
                     code_verifier: codeVerifier,
                 };
-                adapter.log.debug(`Token request data: ${JSON.stringify(tokenRequestData)}`);
+                if ((0, logLevel_1.isDebugLogEnabled)(adapter.log)) {
+                    adapter.log.debug(`Token request data: ${JSON.stringify(tokenRequestData)}`);
+                }
                 const tokenResponse = await adapter.requestClient({
                     method: 'post',
                     url: `${adapter.authApiBase}/token`,

@@ -6,6 +6,7 @@ import * as qs from 'qs';
 import type { BmwAdapterHost } from './adapterHost';
 import type { BmwSession, DeviceCodeResponse } from './types';
 import { asRequestError } from './errors';
+import { isDebugLogEnabled } from './logLevel';
 
 /** Adapter members used by the OAuth flows. */
 export type AuthHost = Pick<
@@ -47,7 +48,9 @@ export async function login(adapter: AuthHost): Promise<boolean> {
       code_challenge: codeChallenge,
       code_challenge_method: 'S256',
     };
-    adapter.log.debug(`Device code request data: ${JSON.stringify(requestData)}`);
+    if (isDebugLogEnabled(adapter.log)) {
+      adapter.log.debug(`Device code request data: ${JSON.stringify(requestData)}`);
+    }
 
     const deviceResponse = await adapter
       .requestClient<DeviceCodeResponse>({
@@ -60,7 +63,9 @@ export async function login(adapter: AuthHost): Promise<boolean> {
         data: requestData,
       })
       .then(res => {
-        adapter.log.debug(`Device code response: ${JSON.stringify(res.data)}`);
+        if (isDebugLogEnabled(adapter.log)) {
+          adapter.log.debug(`Device code response: ${JSON.stringify(res.data)}`);
+        }
         return res;
       })
       .catch((caught: unknown) => {
@@ -139,7 +144,9 @@ export async function login(adapter: AuthHost): Promise<boolean> {
           device_code: device_code,
           code_verifier: codeVerifier,
         };
-        adapter.log.debug(`Token request data: ${JSON.stringify(tokenRequestData)}`);
+        if (isDebugLogEnabled(adapter.log)) {
+          adapter.log.debug(`Token request data: ${JSON.stringify(tokenRequestData)}`);
+        }
 
         const tokenResponse = await adapter.requestClient<BmwSession>({
           method: 'post',

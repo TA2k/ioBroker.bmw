@@ -9,7 +9,7 @@ import { errorMessage } from './errors';
 /** Adapter members used for reverse geocoding. */
 export type GeocodeHost = Pick<
   BmwAdapterHost,
-  'checkAndTriggerReverseGeocode' | 'config' | 'json2iob' | 'lastPosition' | 'log' | 'reverseGeocodeTimers' | 'reversePosition' | 'setTimeout'
+  'checkAndTriggerReverseGeocode' | 'config' | 'json2iob' | 'lastPosition' | 'log' | 'clearTimeout' | 'reverseGeocodeTimers' | 'reversePosition' | 'setTimeout'
 >;
 
 /**
@@ -130,7 +130,7 @@ export function checkAndTriggerReverseGeocode(adapter: GeocodeHost, vin: string,
 
     // Clear existing timer
     if (adapter.reverseGeocodeTimers[vin]) {
-      clearTimeout(adapter.reverseGeocodeTimers[vin]);
+      adapter.clearTimeout(adapter.reverseGeocodeTimers[vin]);
     }
 
     // Set new debounce timer

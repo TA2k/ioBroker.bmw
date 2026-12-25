@@ -37,6 +37,7 @@ exports.connectMQTT = connectMQTT;
 exports.handleMQTTMessage = handleMQTTMessage;
 const mqtt = __importStar(require("mqtt"));
 const errors_1 = require("./errors");
+const logLevel_1 = require("./logLevel");
 async function connectMQTT(adapter) {
     if (!adapter.session.id_token) {
         adapter.log.warn(`No MQTT credentials available (missing ID token)`);
@@ -132,7 +133,9 @@ async function connectMQTT(adapter) {
 async function handleMQTTMessage(adapter, topic, message) {
     try {
         const data = JSON.parse(message.toString());
-        adapter.log.debug(`MQTT message on ${topic}: ${JSON.stringify(data)}`);
+        if ((0, logLevel_1.isDebugLogEnabled)(adapter.log)) {
+            adapter.log.debug(`MQTT message on ${topic}: ${JSON.stringify(data)}`);
+        }
         const topicParts = topic.split('/');
         if (topicParts.length >= 2) {
             const vin = topicParts[1];

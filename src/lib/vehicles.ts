@@ -4,6 +4,7 @@
 import type { BmwAdapterHost } from './adapterHost';
 import type { VehicleMapping } from './types';
 import { asRequestError, errorMessage } from './errors';
+import { isDebugLogEnabled } from './logLevel';
 
 /** Adapter members used for vehicle discovery and the vehicle object tree. */
 export type VehiclesHost = Pick<
@@ -52,7 +53,9 @@ export async function getVehiclesv2(adapter: VehiclesHost, firstStart: boolean):
       'fetch vehicle mappings',
     )
     .then(async res => {
-      adapter.log.debug(JSON.stringify(res.data));
+      if (isDebugLogEnabled(adapter.log)) {
+        adapter.log.debug(JSON.stringify(res.data));
+      }
       const mappings = res.data;
 
       if (!Array.isArray(mappings)) {
