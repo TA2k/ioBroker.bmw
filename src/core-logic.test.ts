@@ -1,7 +1,6 @@
 import axios from 'axios';
 import { expect } from 'chai';
 import { EventEmitter } from 'node:events';
-import * as qs from 'qs';
 import { loadAdapterFactory } from './testHelpers.test';
 
 // Historically checkAndTriggerReverseGeocode used the global clearTimeout. The global is
@@ -297,11 +296,11 @@ describe('Session token refresh', () => {
       expect(tokenRequest(request)).to.equal(true);
       expect(request.headers['Content-Type']).to.equal('application/x-www-form-urlencoded');
       expect(request.data).to.equal(
-        qs.stringify({
+        new URLSearchParams({
           grant_type: 'refresh_token',
           refresh_token: 'mock-refresh',
           client_id: 'test-client-id',
-        }),
+        }).toString(),
       );
       return {
         data: {

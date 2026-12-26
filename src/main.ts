@@ -1,9 +1,9 @@
 // The adapter-core module gives you access to the core ioBroker functions you need to create an adapter
 import * as utils from '@iobroker/adapter-core';
+import { createRequire } from 'node:module';
 import axios, { type AxiosInstance, type AxiosRequestConfig, type AxiosResponse } from 'axios';
 
 import Json2iob from 'json2iob';
-import axiosRetry from 'axios-retry';
 import type * as mqtt from 'mqtt';
 import type { AbrpStatusEvent, AbrpTelemetryService } from './lib/abrp';
 import type { SpritmonitorService, SpritmonitorStatusEvent } from './lib/spritmonitor';
@@ -19,17 +19,19 @@ import type {
 } from './lib/types';
 import { errorMessage } from './lib/errors';
 import type { BmwAdapterHost } from './lib/adapterHost';
-import * as abrpStates from './lib/abrpStates';
 import * as auth from './lib/auth';
 import * as cardataApi from './lib/cardataApi';
 import { API_QUOTA_LIMIT } from './lib/cardataApi';
 import * as geocode from './lib/geocode';
 import * as mqttStream from './lib/mqttStream';
 import * as remoteApi from './lib/remoteApi';
-import * as spritmonitorStates from './lib/spritmonitorStates';
 import * as telematicCatalogue from './lib/telematicCatalogue';
 import * as telematicContainer from './lib/telematicContainer';
 import * as vehicles from './lib/vehicles';
+
+// Lazy loader for the optional ABRP/Spritmonitor modules. createRequire() resolves the extensionless
+// specifier both for the compiled build/lib/*.js and for the .ts sources run by the ts-node unit tests.
+const loadOptionalModule = createRequire(__filename);
 
 // Delay before performing a single early vehicle discovery retry when startup discovery fails.
 const DISCOVERY_RETRY_DELAY_MS = 60 * 1000;
@@ -106,12 +108,6 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
       withCredentials: true,
       // Abort requests that hang (e.g. stalled connections) instead of blocking polls indefinitely.
       timeout: REQUEST_TIMEOUT_MS,
-    });
-    axiosRetry(this.requestClient, {
-      retries: 0,
-      retryDelay: () => {
-        return 5000;
-      },
     });
   }
 
@@ -387,9 +383,18 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
     }
   }
 
-  /** Initialize the optional ABRP telemetry service without affecting BMW startup. */
-  initializeAbrp(): Promise<void> {
-    return abrpStates.initializeAbrp(this);
+  /**
+   * Initialize the optional ABRP telemetry service without affecting BMW startup.
+   * The ABRP modules are only loaded when ABRP is enabled in the configuration.
+   */
+  async initializeAbrp(): Promise<void> {
+    if (this.config.abrpEnabled !== true) {
+      this.abrp = null;
+      this.log.debug('ABRP live telemetry is disabled');
+      return;
+    }
+    const abrpStates = loadOptionalModule('./lib/abrpStates');
+    await abrpStates.initializeAbrp(this);
   }
 
   /**
@@ -424,9 +429,30 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
     }
   }
 
-  /** Initialize the optional Spritmonitor charging log without affecting BMW startup. */
-  initializeSpritmonitor(): Promise<void> {
-    return spritmonitorStates.initializeSpritmonitor(this);
+  /**
+   * Initialize the optional Spritmonitor charging log without affecting BMW startup.
+   * The Spritmonitor modules are only loaded when Spritmonitor is enabled in the configuration.
+   */
+  async initializeSpritmonitor(): Promise<void> {
+    if (this.config.spritmonitorEnabled !== true) {
+      this.spritmonitor = null;
+      // Same reset as initializeSpritmonitor() performs while disabled: no vehicle is sending,
+      // so every stored sent log is cleared and switching Spritmonitor on again starts from then
+      // instead of back-filling the charges of the break.
+      const stored = await this.getStatesAsync('*.spritmonitor.sentLog');
+      for (const [id, state] of Object.entries(stored ?? {})) {
+        if (state?.val) {
+          const parts = id.split('.');
+          const vin = parts[parts.length - 3];
+          await this.setStateAsync(id, '', true);
+          this.log.debug(`Spritmonitor: ${vin} no longer sends; its sent log was reset`);
+        }
+      }
+      this.log.debug('Spritmonitor charging log is disabled');
+      return;
+    }
+    const spritmonitorStates = loadOptionalModule('./lib/spritmonitorStates');
+    await spritmonitorStates.initializeSpritmonitor(this);
   }
 
   /**
@@ -434,8 +460,13 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
    *
    * @param vin - Vehicle VIN.
    */
-  createSpritmonitorStates(vin: string): Promise<void> {
-    return spritmonitorStates.createSpritmonitorStates(this, vin);
+  async createSpritmonitorStates(vin: string): Promise<void> {
+    // Without a loaded service no vehicle is configured for Spritmonitor (disabled or not initialized).
+    if (!this.spritmonitor?.hasVehicle(vin)) {
+      return;
+    }
+    const spritmonitorStates = loadOptionalModule('./lib/spritmonitorStates');
+    await spritmonitorStates.createSpritmonitorStates(this, vin);
   }
 
   /**
@@ -444,13 +475,21 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
    * @param vin - Vehicle VIN.
    * @param event - Status event.
    */
-  updateSpritmonitorStatus(vin: string, event: SpritmonitorStatusEvent): Promise<void> {
-    return spritmonitorStates.updateSpritmonitorStatus(this, vin, event);
+  async updateSpritmonitorStatus(vin: string, event: SpritmonitorStatusEvent): Promise<void> {
+    if (!this.spritmonitor?.hasVehicle(vin)) {
+      return;
+    }
+    const spritmonitorStates = loadOptionalModule('./lib/spritmonitorStates');
+    await spritmonitorStates.updateSpritmonitorStatus(this, vin, event);
   }
 
   /** Queue one last-known SoC per configured vehicle after an adapter restart. */
-  seedAbrpFromStoredStates(): Promise<void> {
-    return abrpStates.seedAbrpFromStoredStates(this);
+  async seedAbrpFromStoredStates(): Promise<void> {
+    if (!this.abrp) {
+      return;
+    }
+    const abrpStates = loadOptionalModule('./lib/abrpStates');
+    await abrpStates.seedAbrpFromStoredStates(this);
   }
 
   /**
@@ -458,8 +497,13 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
    *
    * @param vin - Vehicle VIN.
    */
-  createAbrpStates(vin: string): Promise<void> {
-    return abrpStates.createAbrpStates(this, vin);
+  async createAbrpStates(vin: string): Promise<void> {
+    // Without a loaded service no vehicle is configured for ABRP (disabled or not initialized).
+    if (!this.abrp?.hasVehicle(vin)) {
+      return;
+    }
+    const abrpStates = loadOptionalModule('./lib/abrpStates');
+    await abrpStates.createAbrpStates(this, vin);
   }
 
   /**
@@ -468,8 +512,12 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
    * @param vin - Vehicle VIN.
    * @param event - Delivery event.
    */
-  updateAbrpStatus(vin: string, event: AbrpStatusEvent): Promise<void> {
-    return abrpStates.updateAbrpStatus(this, vin, event);
+  async updateAbrpStatus(vin: string, event: AbrpStatusEvent): Promise<void> {
+    if (!this.abrp?.hasVehicle(vin)) {
+      return;
+    }
+    const abrpStates = loadOptionalModule('./lib/abrpStates');
+    await abrpStates.updateAbrpStatus(this, vin, event);
   }
 
   /**

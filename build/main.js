@@ -37,21 +37,20 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 const utils = __importStar(require("@iobroker/adapter-core"));
+const node_module_1 = require("node:module");
 const axios_1 = __importDefault(require("axios"));
 const json2iob_1 = __importDefault(require("json2iob"));
-const axios_retry_1 = __importDefault(require("axios-retry"));
 const errors_1 = require("./lib/errors");
-const abrpStates = __importStar(require("./lib/abrpStates"));
 const auth = __importStar(require("./lib/auth"));
 const cardataApi = __importStar(require("./lib/cardataApi"));
 const cardataApi_1 = require("./lib/cardataApi");
 const geocode = __importStar(require("./lib/geocode"));
 const mqttStream = __importStar(require("./lib/mqttStream"));
 const remoteApi = __importStar(require("./lib/remoteApi"));
-const spritmonitorStates = __importStar(require("./lib/spritmonitorStates"));
 const telematicCatalogue = __importStar(require("./lib/telematicCatalogue"));
 const telematicContainer = __importStar(require("./lib/telematicContainer"));
 const vehicles = __importStar(require("./lib/vehicles"));
+const loadOptionalModule = (0, node_module_1.createRequire)(__filename);
 const DISCOVERY_RETRY_DELAY_MS = 60 * 1000;
 const REQUEST_TIMEOUT_MS = 30 * 1000;
 const CONTROL_STATE_PATTERNS = ['*.remote.*', '*.abrp.sendNow', '*.spritmonitor.checkNow'];
@@ -93,12 +92,6 @@ class Bmw extends utils.Adapter {
         this.requestClient = axios_1.default.create({
             withCredentials: true,
             timeout: REQUEST_TIMEOUT_MS,
-        });
-        (0, axios_retry_1.default)(this.requestClient, {
-            retries: 0,
-            retryDelay: () => {
-                return 5000;
-            },
         });
     }
     async onReady() {
@@ -304,8 +297,14 @@ class Bmw extends utils.Adapter {
             }
         }
     }
-    initializeAbrp() {
-        return abrpStates.initializeAbrp(this);
+    async initializeAbrp() {
+        if (this.config.abrpEnabled !== true) {
+            this.abrp = null;
+            this.log.debug('ABRP live telemetry is disabled');
+            return;
+        }
+        const abrpStates = loadOptionalModule('./lib/abrpStates');
+        await abrpStates.initializeAbrp(this);
     }
     async processTelematicData(vin, data, parseOptions = {}) {
         await this.json2iob.parse(`${vin}.stream`, data, {
@@ -330,23 +329,58 @@ class Bmw extends utils.Adapter {
             this.log.warn(`Spritmonitor processing failed for ${vin}: ${(0, errors_1.errorMessage)(error)}`);
         }
     }
-    initializeSpritmonitor() {
-        return spritmonitorStates.initializeSpritmonitor(this);
+    async initializeSpritmonitor() {
+        if (this.config.spritmonitorEnabled !== true) {
+            this.spritmonitor = null;
+            const stored = await this.getStatesAsync('*.spritmonitor.sentLog');
+            for (const [id, state] of Object.entries(stored ?? {})) {
+                if (state?.val) {
+                    const parts = id.split('.');
+                    const vin = parts[parts.length - 3];
+                    await this.setStateAsync(id, '', true);
+                    this.log.debug(`Spritmonitor: ${vin} no longer sends; its sent log was reset`);
+                }
+            }
+            this.log.debug('Spritmonitor charging log is disabled');
+            return;
+        }
+        const spritmonitorStates = loadOptionalModule('./lib/spritmonitorStates');
+        await spritmonitorStates.initializeSpritmonitor(this);
     }
-    createSpritmonitorStates(vin) {
-        return spritmonitorStates.createSpritmonitorStates(this, vin);
+    async createSpritmonitorStates(vin) {
+        if (!this.spritmonitor?.hasVehicle(vin)) {
+            return;
+        }
+        const spritmonitorStates = loadOptionalModule('./lib/spritmonitorStates');
+        await spritmonitorStates.createSpritmonitorStates(this, vin);
     }
-    updateSpritmonitorStatus(vin, event) {
-        return spritmonitorStates.updateSpritmonitorStatus(this, vin, event);
+    async updateSpritmonitorStatus(vin, event) {
+        if (!this.spritmonitor?.hasVehicle(vin)) {
+            return;
+        }
+        const spritmonitorStates = loadOptionalModule('./lib/spritmonitorStates');
+        await spritmonitorStates.updateSpritmonitorStatus(this, vin, event);
     }
-    seedAbrpFromStoredStates() {
-        return abrpStates.seedAbrpFromStoredStates(this);
+    async seedAbrpFromStoredStates() {
+        if (!this.abrp) {
+            return;
+        }
+        const abrpStates = loadOptionalModule('./lib/abrpStates');
+        await abrpStates.seedAbrpFromStoredStates(this);
     }
-    createAbrpStates(vin) {
-        return abrpStates.createAbrpStates(this, vin);
+    async createAbrpStates(vin) {
+        if (!this.abrp?.hasVehicle(vin)) {
+            return;
+        }
+        const abrpStates = loadOptionalModule('./lib/abrpStates');
+        await abrpStates.createAbrpStates(this, vin);
     }
-    updateAbrpStatus(vin, event) {
-        return abrpStates.updateAbrpStatus(this, vin, event);
+    async updateAbrpStatus(vin, event) {
+        if (!this.abrp?.hasVehicle(vin)) {
+            return;
+        }
+        const abrpStates = loadOptionalModule('./lib/abrpStates');
+        await abrpStates.updateAbrpStatus(this, vin, event);
     }
     login() {
         return auth.login(this);
