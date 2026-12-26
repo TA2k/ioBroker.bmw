@@ -2,7 +2,6 @@
  * BMW CarData OAuth: device-code login (RFC 8628 with PKCE) and token refresh.
  */
 import * as crypto from 'node:crypto';
-import * as qs from 'qs';
 import type { BmwAdapterHost } from './adapterHost';
 import type { BmwSession, DeviceCodeResponse } from './types';
 import { asRequestError } from './errors';
@@ -152,7 +151,7 @@ export async function login(adapter: AuthHost): Promise<boolean> {
           method: 'post',
           url: `${adapter.authApiBase}/token`,
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          data: qs.stringify(tokenRequestData),
+          data: new URLSearchParams(tokenRequestData).toString(),
         });
 
         // Success! Store tokens in existing session structure
@@ -319,7 +318,7 @@ export async function refreshToken(adapter: AuthHost): Promise<boolean | undefin
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
       },
-      data: qs.stringify(refreshData),
+      data: new URLSearchParams(refreshData).toString(),
     })
     .then(res => {
       // Store refreshed tokens (keep existing session structure). Preserve the gcid if the
