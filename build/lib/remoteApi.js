@@ -79,6 +79,7 @@ async function handleRemoteApiCall(adapter, vin, buttonName) {
                 channelName: 'Basic Information',
                 descriptions: adapter.description,
                 forceIndex: true,
+                setStateChanged: true,
             });
             if (basicResponse.data) {
                 const vehicleName = `${basicResponse.data.modelName || basicResponse.data.series || vin}`.trim();
@@ -116,6 +117,7 @@ async function handleRemoteApiCall(adapter, vin, buttonName) {
                     channelName: 'Charging History',
                     descriptions: adapter.description,
                     forceIndex: true,
+                    setStateChanged: true,
                 });
                 adapter.log.info(`Successfully fetched charging history for ${vin}: ${chargingData.totalSessions} sessions`);
             }
@@ -162,6 +164,7 @@ async function handleRemoteApiCall(adapter, vin, buttonName) {
                 channelName: 'Location Based Charging Settings',
                 descriptions: adapter.description,
                 forceIndex: true,
+                setStateChanged: true,
             });
             adapter.log.info(`Successfully fetched location-based charging settings for ${vin}`);
             break;
@@ -176,6 +179,7 @@ async function handleRemoteApiCall(adapter, vin, buttonName) {
                 channelName: 'Smart Maintenance Tyre Diagnosis',
                 descriptions: adapter.description,
                 forceIndex: true,
+                setStateChanged: true,
             });
             adapter.log.info(`Successfully fetched smart maintenance tyre diagnosis for ${vin}`);
             break;

@@ -37,6 +37,9 @@ const DISCOVERY_RETRY_DELAY_MS = 60 * 1000;
 // Timeout for BMW HTTP requests (CarData REST, OAuth and vehicle image).
 const REQUEST_TIMEOUT_MS = 30 * 1000;
 
+// Writable control states handled by onStateChange (remote buttons, ABRP sendNow, Spritmonitor checkNow).
+const CONTROL_STATE_PATTERNS = ['*.remote.*', '*.abrp.sendNow', '*.spritmonitor.checkNow'];
+
 class Bmw extends utils.Adapter implements BmwAdapterHost {
   // BMW CarData API endpoints
   carDataApiBase = 'https://api-cardata.bmwgroup.com';
@@ -145,7 +148,11 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
       this.config.interval = 10;
     }
 
-    this.subscribeStates('*');
+    // Only the writable control states handled by onStateChange are subscribed; telemetry
+    // states are written with ack=true and ignored by onStateChange anyway.
+    for (const pattern of CONTROL_STATE_PATTERNS) {
+      this.subscribeStates(pattern);
+    }
 
     this.initializeTelematicData();
 
@@ -400,6 +407,8 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
       useCompletePathForDescriptionsAndStates: true,
       forceIndex: true,
       ...parseOptions,
+      // Write-on-change: unchanged telemetry values are not rewritten to the states DB.
+      setStateChanged: true,
     });
 
     try {

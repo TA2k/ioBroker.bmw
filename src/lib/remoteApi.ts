@@ -147,6 +147,7 @@ export async function handleRemoteApiCall(adapter: RemoteApiHost, vin: string, b
         channelName: 'Basic Information',
         descriptions: adapter.description,
         forceIndex: true,
+        setStateChanged: true,
       });
 
       // Update vehicle name if we got basic data
@@ -191,6 +192,7 @@ export async function handleRemoteApiCall(adapter: RemoteApiHost, vin: string, b
           channelName: 'Charging History',
           descriptions: adapter.description,
           forceIndex: true,
+          setStateChanged: true,
         });
 
         adapter.log.info(`Successfully fetched charging history for ${vin}: ${chargingData.totalSessions} sessions`);
@@ -249,6 +251,7 @@ export async function handleRemoteApiCall(adapter: RemoteApiHost, vin: string, b
         channelName: 'Location Based Charging Settings',
         descriptions: adapter.description,
         forceIndex: true,
+        setStateChanged: true,
       });
 
       adapter.log.info(`Successfully fetched location-based charging settings for ${vin}`);
@@ -270,6 +273,7 @@ export async function handleRemoteApiCall(adapter: RemoteApiHost, vin: string, b
         channelName: 'Smart Maintenance Tyre Diagnosis',
         descriptions: adapter.description,
         forceIndex: true,
+        setStateChanged: true,
       });
 
       adapter.log.info(`Successfully fetched smart maintenance tyre diagnosis for ${vin}`);

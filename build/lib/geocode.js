@@ -62,7 +62,7 @@ async function reversePosition(adapter, latitude, longitude, vin) {
             country: country,
             latitude: latitude,
             longitude: longitude,
-        }, { channelName: 'Reverse Geocoded Address' });
+        }, { channelName: 'Reverse Geocoded Address', setStateChanged: true });
         adapter.log.info(`Address updated for ${vin}: ${fullAddress}`);
     }
     catch (error) {

@@ -54,6 +54,7 @@ const telematicContainer = __importStar(require("./lib/telematicContainer"));
 const vehicles = __importStar(require("./lib/vehicles"));
 const DISCOVERY_RETRY_DELAY_MS = 60 * 1000;
 const REQUEST_TIMEOUT_MS = 30 * 1000;
+const CONTROL_STATE_PATTERNS = ['*.remote.*', '*.abrp.sendNow', '*.spritmonitor.checkNow'];
 class Bmw extends utils.Adapter {
     carDataApiBase = 'https://api-cardata.bmwgroup.com';
     authApiBase = 'https://customer.bmwgroup.com/gcdm/oauth';
@@ -125,7 +126,9 @@ class Bmw extends utils.Adapter {
             this.log.info('Setting minimum interval to 10 minutes due to API quota limits');
             this.config.interval = 10;
         }
-        this.subscribeStates('*');
+        for (const pattern of CONTROL_STATE_PATTERNS) {
+            this.subscribeStates(pattern);
+        }
         this.initializeTelematicData();
         const apiCallsHistoryState = await this.getStateAsync('info.apiCallsHistory');
         if (apiCallsHistoryState?.val && typeof apiCallsHistoryState.val === 'string') {
@@ -312,6 +315,7 @@ class Bmw extends utils.Adapter {
             useCompletePathForDescriptionsAndStates: true,
             forceIndex: true,
             ...parseOptions,
+            setStateChanged: true,
         });
         try {
             this.abrp?.handleTelemetry(vin, data);
