@@ -55,6 +55,10 @@ export async function connectMQTT(adapter: MqttStreamHost): Promise<boolean> {
     rejectUnauthorized: true,
     reconnectPeriod: 30000, // Built-in reconnection every 30 seconds
     connectTimeout: 30000,
+    // The 'connect' handler below subscribes on every (re)connect itself. MQTT.js's own
+    // resubscribe cache would make that call skip the already cached topic and return an
+    // empty grant list, so the subscription could never be confirmed.
+    resubscribe: false,
   };
 
   adapter.log.debug(`Connecting to BMW MQTT: ${brokerUrl}`);
@@ -78,11 +82,10 @@ export async function connectMQTT(adapter: MqttStreamHost): Promise<boolean> {
     // Subscribe to all vehicle topics for this account. The topic prefix is the gcid,
     // matching the username; '{gcid}/+' delivers every VIN mapped to the account.
     const topic = `${mqttUsername}/+`;
-    // MQTT.js may otherwise return an empty grant list for a cached subscription
-    // on reconnect. Request a fresh SUBACK without changing automatic reconnect options.
+    // Plain subscription map: since mqtt 5.18.1 every key is treated as a topic, so the former
+    // `resubscribe: true` key was sent as topic "resubscribe" and failed with "Invalid qos".
     const subscriptions: mqtt.ISubscriptionMap = { [topic]: { qos: 0 } };
-    // This MQTT.js flag is also used by its built-in resubscribe implementation.
-    client.subscribe(Object.assign(subscriptions, { resubscribe: true }), (err, granted) => {
+    client.subscribe(subscriptions, (err, granted) => {
       if (adapter.mqtt !== client || generation !== subscriptionGeneration || !client.connected || client.disconnecting) {
         return;
       }

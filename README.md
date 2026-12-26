@@ -334,6 +334,7 @@ This adapter is available at: [https://github.com/TA2k/ioBroker.bmw](https://git
 - (HombachC) run adapter tests on Ubuntu and Windows only (removed macOS from the GitHub Actions test matrix)
 - (HombachC) skip expensive debug serialization when debug logging is disabled, add a 30 s HTTP timeout, prevent overlapping periodic telematic updates and cancel the reverse-geocode debounce timer via the adapter
 - (HombachC) write telemetry states only when their value changes and subscribe only to the writable control states instead of all states
+- (Sickboy78) fix MQTT streaming with mqtt 5.18.1: the subscription failed with "Invalid qos for topic resubscribe", so `info.mqttConnected` stayed false and no stream data arrived
 
 ### 5.1.0 (2026-12-10)
 
