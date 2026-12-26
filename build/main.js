@@ -53,6 +53,7 @@ const telematicCatalogue = __importStar(require("./lib/telematicCatalogue"));
 const telematicContainer = __importStar(require("./lib/telematicContainer"));
 const vehicles = __importStar(require("./lib/vehicles"));
 const DISCOVERY_RETRY_DELAY_MS = 60 * 1000;
+const REQUEST_TIMEOUT_MS = 30 * 1000;
 class Bmw extends utils.Adapter {
     carDataApiBase = 'https://api-cardata.bmwgroup.com';
     authApiBase = 'https://customer.bmwgroup.com/gcdm/oauth';
@@ -61,6 +62,7 @@ class Bmw extends utils.Adapter {
     discoveryRetryTimeout = null;
     discoverySucceeded = false;
     discoveryInProgress = false;
+    telematicUpdateInProgress = false;
     vinArray = [];
     session = {};
     json2iob;
@@ -89,6 +91,7 @@ class Bmw extends utils.Adapter {
         this.json2iob = new json2iob_1.default(this);
         this.requestClient = axios_1.default.create({
             withCredentials: true,
+            timeout: REQUEST_TIMEOUT_MS,
         });
         (0, axios_retry_1.default)(this.requestClient, {
             retries: 0,
@@ -239,6 +242,19 @@ class Bmw extends utils.Adapter {
         }
     }
     async runPeriodicTelematicUpdate() {
+        if (this.telematicUpdateInProgress) {
+            this.log.debug('Previous periodic telematic data update is still running; skipping this tick');
+            return;
+        }
+        this.telematicUpdateInProgress = true;
+        try {
+            await this.runPeriodicTelematicUpdateCycle();
+        }
+        finally {
+            this.telematicUpdateInProgress = false;
+        }
+    }
+    async runPeriodicTelematicUpdateCycle() {
         this.updateQuotaStates();
         if (!this.discoverySucceeded) {
             if (this.vinArray.length === 0) {
@@ -396,6 +412,7 @@ class Bmw extends utils.Adapter {
                 this.clearTimeout(this.discoveryRetryTimeout);
                 this.discoveryRetryTimeout = null;
             }
+            this.telematicUpdateInProgress = false;
             for (const vin of Object.keys(this.reverseGeocodeTimers)) {
                 this.clearTimeout(this.reverseGeocodeTimers[vin]);
             }

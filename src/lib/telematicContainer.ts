@@ -5,6 +5,7 @@
 import * as fs from 'node:fs';
 import type { AxiosResponse } from 'axios';
 import type { BmwAdapterHost } from './adapterHost';
+import { isDebugLogEnabled } from './logLevel';
 import type {
   BmwContainer,
   ContainerCreateResponse,
@@ -394,7 +395,9 @@ export async function createTelematicContainer(adapter: TelematicContainerHost):
 
     adapter.containerId = response.data.containerId;
     adapter.log.info(`Container created successfully with ID: ${adapter.containerId}`);
-    adapter.log.debug(`Container details: ${JSON.stringify(response.data)}`);
+    if (isDebugLogEnabled(adapter.log)) {
+      adapter.log.debug(`Container details: ${JSON.stringify(response.data)}`);
+    }
 
     // Store container ID in adapter state for persistence
     await adapter.extendObject('containerInfo', {
@@ -533,7 +536,9 @@ export async function getTelematicContainer(
       adapter.log.info(`Telematic data retrieved successfully for ${vin} (no telematicData in response)`);
     }
 
-    adapter.log.debug(`Filtered telematic data: ${JSON.stringify(response.data)}`);
+    if (isDebugLogEnabled(adapter.log)) {
+      adapter.log.debug(`Filtered telematic data: ${JSON.stringify(response.data)}`);
+    }
 
     return response.data;
   } catch (caught) {

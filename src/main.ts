@@ -34,6 +34,9 @@ import * as vehicles from './lib/vehicles';
 // Delay before performing a single early vehicle discovery retry when startup discovery fails.
 const DISCOVERY_RETRY_DELAY_MS = 60 * 1000;
 
+// Timeout for BMW HTTP requests (CarData REST, OAuth and vehicle image).
+const REQUEST_TIMEOUT_MS = 30 * 1000;
+
 class Bmw extends utils.Adapter implements BmwAdapterHost {
   // BMW CarData API endpoints
   carDataApiBase = 'https://api-cardata.bmwgroup.com';
@@ -45,6 +48,7 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
   discoveryRetryTimeout: ioBroker.Timeout | null | undefined = null;
   discoverySucceeded = false;
   discoveryInProgress = false;
+  telematicUpdateInProgress = false;
   vinArray: string[] = [];
   session: BmwSession = {};
   json2iob: Json2iob;
@@ -97,6 +101,8 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
 
     this.requestClient = axios.create({
       withCredentials: true,
+      // Abort requests that hang (e.g. stalled connections) instead of blocking polls indefinitely.
+      timeout: REQUEST_TIMEOUT_MS,
     });
     axiosRetry(this.requestClient, {
       retries: 0,
@@ -301,6 +307,24 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
    * Execute one periodic telematic update cycle, retrying discovery first if needed.
    */
   async runPeriodicTelematicUpdate(): Promise<void> {
+    // Skip this tick if the previous periodic update is still running (e.g. slow HTTP responses),
+    // so polls cannot pile up and duplicate API calls.
+    if (this.telematicUpdateInProgress) {
+      this.log.debug('Previous periodic telematic data update is still running; skipping this tick');
+      return;
+    }
+    this.telematicUpdateInProgress = true;
+    try {
+      await this.runPeriodicTelematicUpdateCycle();
+    } finally {
+      this.telematicUpdateInProgress = false;
+    }
+  }
+
+  /**
+   * Execute the actual periodic telematic update cycle (guarded by `runPeriodicTelematicUpdate`).
+   */
+  private async runPeriodicTelematicUpdateCycle(): Promise<void> {
     // Update quota states (expired calls removed automatically)
     this.updateQuotaStates();
 
@@ -643,6 +667,7 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
         this.clearTimeout(this.discoveryRetryTimeout);
         this.discoveryRetryTimeout = null;
       }
+      this.telematicUpdateInProgress = false;
 
       // Clear reverse geocode timers
       for (const vin of Object.keys(this.reverseGeocodeTimers)) {

@@ -4,9 +4,9 @@ import { EventEmitter } from 'node:events';
 import * as qs from 'qs';
 import { loadAdapterFactory } from './testHelpers.test';
 
-// Production code in checkAndTriggerReverseGeocode uses the global clearTimeout
-// rather than this.clearTimeout. While a fixture is active, the global is wrapped
-// so it also cancels the mock handle objects; real timers are passed through.
+// Historically checkAndTriggerReverseGeocode used the global clearTimeout. The global is
+// still wrapped while a fixture is active so a regression to the global would cancel the
+// mock handle objects as well; real timers are passed through.
 const realClearTimeout = globalThis.clearTimeout;
 function installClearTimeoutMock(): void {
   globalThis.clearTimeout = ((handle?: any) => {

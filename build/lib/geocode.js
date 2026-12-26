@@ -79,7 +79,7 @@ function checkAndTriggerReverseGeocode(adapter, vin, latitude, longitude) {
     if (positionChanged) {
         adapter.lastPosition[vin] = { lat: latitude, lon: longitude };
         if (adapter.reverseGeocodeTimers[vin]) {
-            clearTimeout(adapter.reverseGeocodeTimers[vin]);
+            adapter.clearTimeout(adapter.reverseGeocodeTimers[vin]);
         }
         adapter.reverseGeocodeTimers[vin] = adapter.setTimeout(() => {
             adapter.log.debug(`Position stable for 30s, triggering reverse geocode for ${vin}`);

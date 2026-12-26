@@ -38,6 +38,7 @@ exports.createTelematicContainer = createTelematicContainer;
 exports.getTelematicContainer = getTelematicContainer;
 exports.setupTelematicContainer = setupTelematicContainer;
 const fs = __importStar(require("node:fs"));
+const logLevel_1 = require("./logLevel");
 const errors_1 = require("./errors");
 const telematicCatalogue_1 = require("./telematicCatalogue");
 async function cleanupAllContainers(adapter) {
@@ -280,7 +281,9 @@ async function createTelematicContainer(adapter) {
         }
         adapter.containerId = response.data.containerId;
         adapter.log.info(`Container created successfully with ID: ${adapter.containerId}`);
-        adapter.log.debug(`Container details: ${JSON.stringify(response.data)}`);
+        if ((0, logLevel_1.isDebugLogEnabled)(adapter.log)) {
+            adapter.log.debug(`Container details: ${JSON.stringify(response.data)}`);
+        }
         await adapter.extendObject('containerInfo', {
             type: 'channel',
             common: {
@@ -376,7 +379,9 @@ async function getTelematicContainer(adapter, vin, containerId) {
         else {
             adapter.log.info(`Telematic data retrieved successfully for ${vin} (no telematicData in response)`);
         }
-        adapter.log.debug(`Filtered telematic data: ${JSON.stringify(response.data)}`);
+        if ((0, logLevel_1.isDebugLogEnabled)(adapter.log)) {
+            adapter.log.debug(`Filtered telematic data: ${JSON.stringify(response.data)}`);
+        }
         return response.data;
     }
     catch (caught) {
