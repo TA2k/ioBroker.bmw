@@ -11,7 +11,7 @@ function fixture() {
     connected: false,
     disconnecting: false,
     subscribe: (topics: unknown, callback: unknown) => {
-      expect(topics).to.deep.equal({ 'test-account/+': { qos: 0 }, resubscribe: true });
+      expect(topics).to.deep.equal({ 'test-account/+': { qos: 0 } });
       callbacks.push(callback);
     },
   });
