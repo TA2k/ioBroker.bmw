@@ -36,7 +36,6 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.login = login;
 exports.refreshToken = refreshToken;
 const crypto = __importStar(require("node:crypto"));
-const qs = __importStar(require("qs"));
 const errors_1 = require("./errors");
 const logLevel_1 = require("./logLevel");
 async function login(adapter) {
@@ -147,7 +146,7 @@ async function login(adapter) {
                     method: 'post',
                     url: `${adapter.authApiBase}/token`,
                     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                    data: qs.stringify(tokenRequestData),
+                    data: new URLSearchParams(tokenRequestData).toString(),
                 });
                 adapter.session = tokenResponse.data;
                 const shorten = (value) => typeof value === 'string' && value.length > 12 ? `${value.slice(0, 8)}...${value.slice(-4)} (len ${value.length})` : String(value || 'MISSING');
@@ -260,7 +259,7 @@ async function refreshToken(adapter) {
         headers: {
             'Content-Type': 'application/x-www-form-urlencoded',
         },
-        data: qs.stringify(refreshData),
+        data: new URLSearchParams(refreshData).toString(),
     })
         .then(res => {
         const previousGcid = adapter.session?.gcid;
