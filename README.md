@@ -330,6 +330,7 @@ This adapter is available at: [https://github.com/TA2k/ioBroker.bmw](https://git
 
 ### **WORK IN PROGRESS**
 
+- (HombachC) updated adapter-core to 3.5.0
 - (HombachC) updated dependencies
 - (HombachC) run adapter tests on Ubuntu and Windows only (removed macOS from the GitHub Actions test matrix)
 - (HombachC) skip expensive debug serialization when debug logging is disabled, add a 30 s HTTP timeout, prevent overlapping periodic telematic updates and cancel the reverse-geocode debounce timer via the adapter
