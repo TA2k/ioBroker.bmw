@@ -140,6 +140,15 @@ This adapter integrates BMW vehicles into ioBroker using the new BMW CarData API
 ### 2.0.0
 
 - (TA2k) initial release
+## 5.0.4 (2026-10-19)
+
+- (TA2k) fixed unnecessary container cleanup that used up the daily API request limit
+- (TA2k) fixed telematic data fetching (CU-400): the container now uses only the data keys BMW accepts
+- (TA2k) existing installations update to the new container automatically
+- (HombachC) fixed repochecker error
+- (HombachC) fixed translations
+- (HombachC) updated dependencies
+
 ## 5.0.2 (2026-08-11)
 
 - (TA2k) added a staged telematic container fallback on CU-403: full catalogue (294) -> without endpoint-bound keys (290) -> all streaming-capable keys plus extras (252) -> curated reduced set (75), keeping as much coverage as BMW accepts instead of failing

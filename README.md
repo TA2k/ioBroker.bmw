@@ -327,8 +327,7 @@ This adapter is available at: [https://github.com/TA2k/ioBroker.bmw](https://git
   Placeholder for the next version (at the beginning of the line):
   ### **WORK IN PROGRESS**
 -->
-
-### **WORK IN PROGRESS**
+### 5.1.1 (2026-12-26)
 
 - (HombachC) updated adapter-core to 3.5.0
 - (HombachC) updated dependencies
@@ -373,15 +372,6 @@ This adapter is available at: [https://github.com/TA2k/ioBroker.bmw](https://git
 
 - (TA2k) container now includes non-streaming data keys again (e.g. charging level), so the adapter shows more values
 - (TA2k) existing installations update to the new container automatically
-
-### 5.0.4 (2026-10-19)
-
-- (TA2k) fixed unnecessary container cleanup that used up the daily API request limit
-- (TA2k) fixed telematic data fetching (CU-400): the container now uses only the data keys BMW accepts
-- (TA2k) existing installations update to the new container automatically
-- (HombachC) fixed repochecker error
-- (HombachC) fixed translations
-- (HombachC) updated dependencies
 
 ### Old Changes see [CHANGELOG OLD](CHANGELOG_OLD.md)
 
