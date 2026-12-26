@@ -57,6 +57,7 @@ async function connectMQTT(adapter) {
         rejectUnauthorized: true,
         reconnectPeriod: 30000,
         connectTimeout: 30000,
+        resubscribe: false,
     };
     adapter.log.debug(`Connecting to BMW MQTT: ${brokerUrl}`);
     adapter.log.debug(`MQTT Username (gcid): ${mqttUsername}`);
@@ -75,7 +76,7 @@ async function connectMQTT(adapter) {
         adapter.log.info(`BMW MQTT stream connected`);
         const topic = `${mqttUsername}/+`;
         const subscriptions = { [topic]: { qos: 0 } };
-        client.subscribe(Object.assign(subscriptions, { resubscribe: true }), (err, granted) => {
+        client.subscribe(subscriptions, (err, granted) => {
             if (adapter.mqtt !== client || generation !== subscriptionGeneration || !client.connected || client.disconnecting) {
                 return;
             }
