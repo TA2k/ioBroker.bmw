@@ -327,6 +327,10 @@ This adapter is available at: [https://github.com/TA2k/ioBroker.bmw](https://git
   Placeholder for the next version (at the beginning of the line):
   ### **WORK IN PROGRESS**
 -->
+### **WORK IN PROGRESS**
+
+- (HombachC) create missing parent folders, channels and devices above the adapter objects (Admin health check "missingParents"), e.g. the intermediate levels of dotted BMW CarData telemetry keys and `<vin>.position`
+
 ### 5.1.1 (2026-12-26)
 
 - (HombachC) updated adapter-core to 3.5.0
