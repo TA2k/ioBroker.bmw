@@ -50,6 +50,7 @@ const remoteApi = __importStar(require("./lib/remoteApi"));
 const telematicCatalogue = __importStar(require("./lib/telematicCatalogue"));
 const telematicContainer = __importStar(require("./lib/telematicContainer"));
 const vehicles = __importStar(require("./lib/vehicles"));
+const parentObjects = __importStar(require("./lib/parentObjects"));
 const loadOptionalModule = (0, node_module_1.createRequire)(__filename);
 const DISCOVERY_RETRY_DELAY_MS = 60 * 1000;
 const REQUEST_TIMEOUT_MS = 30 * 1000;
@@ -95,6 +96,8 @@ class Bmw extends utils.Adapter {
         });
     }
     async onReady() {
+        parentObjects.installParentObjectHooks(this);
+        await parentObjects.repairMissingParentObjects(this);
         this.discoverySucceeded = false;
         this.discoveryInProgress = false;
         if (this.discoveryRetryTimeout) {
@@ -307,6 +310,7 @@ class Bmw extends utils.Adapter {
         await abrpStates.initializeAbrp(this);
     }
     async processTelematicData(vin, data, parseOptions = {}) {
+        parentObjects.installParentObjectHooks(this);
         await this.json2iob.parse(`${vin}.stream`, data, {
             descriptions: this.description,
             states: this.states,

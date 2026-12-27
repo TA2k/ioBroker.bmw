@@ -28,6 +28,7 @@ import * as remoteApi from './lib/remoteApi';
 import * as telematicCatalogue from './lib/telematicCatalogue';
 import * as telematicContainer from './lib/telematicContainer';
 import * as vehicles from './lib/vehicles';
+import * as parentObjects from './lib/parentObjects';
 
 // Lazy loader for the optional ABRP/Spritmonitor modules. createRequire() resolves the extensionless
 // specifier both for the compiled build/lib/*.js and for the .ts sources run by the ts-node unit tests.
@@ -115,6 +116,11 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
    * Is called when databases are connected and adapter received configuration.
    */
   async onReady(): Promise<void> {
+    // Create missing parent folders/channels/devices for every object created from now on, and repair
+    // the objects stored by earlier adapter versions once (Admin health check "missingParents").
+    parentObjects.installParentObjectHooks(this);
+    await parentObjects.repairMissingParentObjects(this);
+
     this.discoverySucceeded = false;
     this.discoveryInProgress = false;
     if (this.discoveryRetryTimeout) {
@@ -405,6 +411,8 @@ class Bmw extends utils.Adapter implements BmwAdapterHost {
    * @param [parseOptions] - Additional json2iob options.
    */
   async processTelematicData(vin: string, data: object, parseOptions: object = {}): Promise<void> {
+    // Cheap no-op once hooked; makes sure the parent-object hooks are active before json2iob creates objects.
+    parentObjects.installParentObjectHooks(this);
     await this.json2iob.parse(`${vin}.stream`, data, {
       descriptions: this.description,
       states: this.states,
