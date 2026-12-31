@@ -327,8 +327,7 @@ This adapter is available at: [https://github.com/TA2k/ioBroker.bmw](https://git
   Placeholder for the next version (at the beginning of the line):
   ### **WORK IN PROGRESS**
 -->
-
-### **WORK IN PROGRESS**
+### 5.1.2 (2026-12-31)
 
 - (HombachC) create missing parent folders, channels and devices above the adapter objects (Admin health check "missingParents"), e.g. the intermediate levels of dotted BMW CarData telemetry keys and `<vin>.position`
 - (HombachC) updated dependencies
@@ -374,11 +373,6 @@ This adapter is available at: [https://github.com/TA2k/ioBroker.bmw](https://git
 - (TA2k) prevent BMW OAuth refresh tokens from appearing in debug logs
 - (HombachC) updated iobroker/testing
 - (HombachC) updated dependencies
-
-### 5.0.5 (2026-10-26)
-
-- (TA2k) container now includes non-streaming data keys again (e.g. charging level), so the adapter shows more values
-- (TA2k) existing installations update to the new container automatically
 
 ### Old Changes see [CHANGELOG OLD](CHANGELOG_OLD.md)
 

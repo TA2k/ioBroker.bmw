@@ -140,6 +140,11 @@ This adapter integrates BMW vehicles into ioBroker using the new BMW CarData API
 ### 2.0.0
 
 - (TA2k) initial release
+## 5.0.5 (2026-10-26)
+
+- (TA2k) container now includes non-streaming data keys again (e.g. charging level), so the adapter shows more values
+- (TA2k) existing installations update to the new container automatically
+
 ## 5.0.4 (2026-10-19)
 
 - (TA2k) fixed unnecessary container cleanup that used up the daily API request limit
